@@ -66,6 +66,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           cp app/build/app/outputs/flutter-apk/app-release.apk "tactical-radio-${version}.apk"
           echo "path=tactical-radio-${version}.apk" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Artifact
         uses: actions/upload-artifact@v4
@@ -85,10 +86,10 @@ jobs:
 
             **Cosa c'è dentro**
 
-            - `tactical-radio-${{ github.ref_name }}.apk`: APK universale (arm64-v8a, armeabi-v7a, x86_64).
+            - `tactical-radio-${{ steps.apk.outputs.version }}.apk`: APK universale (arm64-v8a, armeabi-v7a, x86_64).
               È firmato con la chiave di debug, quindi va installato a mano: non passa dal Play Store
               e non riceverà aggiornamenti automatici.
-            - Relay: immagine `ghcr.io/gigiomiccio425/tactical-radio-relay:${{ github.ref_name }}`
+            - Relay: immagine `ghcr.io/gigiomiccio425/tactical-radio-relay:${{ steps.apk.outputs.version }}`
               (amd64 e arm64) oppure l'app «Tactical Radio Relay» nello store Umbrel.
 
             **Per installare**
