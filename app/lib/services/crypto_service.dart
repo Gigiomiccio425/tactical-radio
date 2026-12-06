@@ -37,7 +37,7 @@ class ChannelCipher {
   Future<Uint8List> decryptBytes(EncryptedEnvelope envelope) async {
     final nonce = base64Decode(envelope.nonce);
     final combined = base64Decode(envelope.ciphertext);
-    if (combined.length <= 16) {
+    if (combined.length < 16) {
       throw const FormatException('Payload cifrato troppo corto.');
     }
     final cipherText = combined.sublist(0, combined.length - 16);

@@ -1,0 +1,132 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tactical_radio/core/theme.dart';
+import 'package:tactical_radio/widgets/ptt_button.dart';
+
+Widget _host(
+  PttButton button,
+) {
+  return MaterialApp(
+    theme: TacTheme.dark(),
+    home: Scaffold(body: Center(child: button)),
+  );
+}
+
+PttButton _button({
+  bool enabled = true,
+  bool transmitting = false,
+  bool pressed = false,
+  bool busy = false,
+  bool priority = false,
+  String? talker,
+  VoidCallback? onPressStart,
+  VoidCallback? onPressEnd,
+}) {
+  return PttButton(
+    enabled: enabled,
+    transmitting: transmitting,
+    pressed: pressed,
+    busy: busy,
+    priority: priority,
+    talker: talker,
+    onPressStart: onPressStart ?? () {},
+    onPressEnd: onPressEnd ?? () {},
+  );
+}
+
+void main() {
+  testWidgets('mostra lo stato di riposo', (tester) async {
+    await tester.pumpWidget(_host(_button()));
+
+    expect(find.text('PTT'), findsOneWidget);
+    expect(find.text('TIENI PREMUTO PER PARLARE'), findsOneWidget);
+  });
+
+  testWidgets('premere e rilasciare chiama inizio e fine trasmissione', (tester) async {
+    var starts = 0;
+    var ends = 0;
+    await tester.pumpWidget(
+      _host(
+        _button(
+          onPressStart: () => starts++,
+          onPressEnd: () => ends++,
+        ),
+      ),
+    );
+
+    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    await tester.pump();
+    expect(starts, 1);
+    expect(ends, 0);
+
+    await gesture.up();
+    await tester.pump();
+    expect(ends, 1);
+  });
+
+  testWidgets('un gesto annullato chiude comunque la trasmissione', (tester) async {
+    var ends = 0;
+    await tester.pumpWidget(
+      _host(_button(onPressEnd: () => ends++)),
+    );
+
+    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    await tester.pump();
+    await gesture.cancel();
+    await tester.pump();
+
+    expect(ends, 1);
+  });
+
+  testWidgets('da disabilitato non avvia la trasmissione', (tester) async {
+    var starts = 0;
+    await tester.pumpWidget(
+      _host(_button(enabled: false, onPressStart: () => starts++)),
+    );
+
+    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    await tester.pump();
+    expect(starts, 0);
+
+    await gesture.up();
+    await tester.pump();
+  });
+
+  testWidgets('mostra ON AIR durante la trasmissione', (tester) async {
+    await tester.pumpWidget(_host(_button(transmitting: true)));
+    await tester.pump();
+
+    expect(find.text('ON AIR'), findsOneWidget);
+    expect(find.text('TRASMISSIONE IN CORSO'), findsOneWidget);
+
+    // Stop the repeating pulse animation before the test ends.
+    await tester.pumpWidget(_host(_button()));
+    await tester.pump();
+    expect(find.text('PTT'), findsOneWidget);
+  });
+
+  testWidgets('mostra il canale occupato con il nominativo', (tester) async {
+    await tester.pumpWidget(_host(_button(busy: true, talker: 'ALFA-1')));
+
+    expect(find.text('CANALE OCCUPATO · ALFA-1'), findsOneWidget);
+  });
+
+  testWidgets('mostra il canale occupato senza nominativo', (tester) async {
+    await tester.pumpWidget(_host(_button(busy: true)));
+
+    expect(find.text('CANALE OCCUPATO'), findsOneWidget);
+  });
+
+  testWidgets('mostra apertura canale durante la pressione', (tester) async {
+    await tester.pumpWidget(_host(_button(pressed: true)));
+
+    expect(find.text('APERTURA CANALE…'), findsOneWidget);
+  });
+
+  testWidgets('indica la priorità comandante', (tester) async {
+    await tester.pumpWidget(_host(_button(priority: true)));
+
+    expect(find.text('PRIORITÀ COMANDANTE'), findsOneWidget);
+    expect(find.text('PUSH TO TALK'), findsNothing);
+  });
+}
