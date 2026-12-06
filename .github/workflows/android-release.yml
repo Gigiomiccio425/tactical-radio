@@ -19,11 +19,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Java 17
+      # Il lint di Android (AGP recente) usa API di JDK 21: con il 17 il task
+      # lintVitalAnalyzeRelease dei plugin va in NoSuchMethodError.
+      - name: Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
