@@ -332,6 +332,38 @@ describe('relay tattico', () => {
     expect(resolved.sosId).toBe(sos.event.id);
   });
 
+  it('un errore in un handler non abbatte il relay', async () => {
+    const echo = await connectDevice('ECHO-RESILIENT');
+    const store = relay.store as unknown as {
+      addMessage: (input: unknown) => unknown;
+    };
+    const original = store.addMessage;
+    store.addMessage = () => {
+      throw new Error('boom nel handler');
+    };
+    try {
+      echo.client.send({
+        type: 'message',
+        channelId: 'alpha',
+        envelope: {
+          nonce: '0123456789abcdef',
+          ciphertext: Buffer.from('payload').toString('base64'),
+        },
+      });
+      const failure = await echo.client.next('error');
+      expect(failure.code).toBe('internal');
+
+      const health = await fetch(`${baseUrl}/health`);
+      expect(health.status).toBe(200);
+
+      echo.client.send({ type: 'ping' });
+      const pong = await echo.client.next('pong');
+      expect(typeof pong.at).toBe('number');
+    } finally {
+      store.addMessage = original;
+    }
+  });
+
   it('revoca il token di un dispositivo e chiude le API protette', async () => {
     const delta = await connectDevice('DELTA-REVOKE');
     await adminPost(`/api/admin/devices/${delta.paired.device.id}/revoke`, {});

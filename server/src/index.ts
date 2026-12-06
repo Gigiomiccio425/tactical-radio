@@ -156,6 +156,15 @@ async function main(): Promise<void> {
     `[relay] push FCM: ${relay.push.enabled ? 'attivo' : 'disattivato (FCM_SERVICE_ACCOUNT non impostato)'}`,
   );
 
+  // Rete di sicurezza: un errore sfuggito a un handler viene registrato e non
+  // termina il relay, che deve restare in ascolto per il resto della squadra.
+  process.on('uncaughtException', (error) => {
+    console.error('[relay] eccezione non gestita, il relay resta attivo:', error);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[relay] promise rifiutata non gestita:', reason);
+  });
+
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) {

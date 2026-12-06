@@ -64,7 +64,14 @@ export class RelayHub {
     private readonly options: HubOptions,
   ) {
     this.wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
-    this.wss.on('connection', (socket) => this.onConnection(socket));
+    this.wss.on('connection', (socket) => {
+      try {
+        this.onConnection(socket);
+      } catch (error) {
+        console.error('[hub] errore durante la connessione:', error);
+        socket.terminate();
+      }
+    });
     this.heartbeat = setInterval(() => this.pingAll(), HEARTBEAT_MS);
     this.heartbeat.unref();
   }
@@ -216,9 +223,21 @@ export class RelayHub {
       conn.alive = true;
     });
     socket.on('message', (data: RawData) => {
-      void this.onRaw(conn, data);
+      // Un handler che lancia non deve abbattere il processo: la connessione
+      // riceve un errore e il relay continua a servire gli altri dispositivi.
+      try {
+        this.onRaw(conn, data);
+      } catch (error) {
+        this.handleHandlerError(conn, error);
+      }
     });
-    socket.on('close', () => this.onClose(conn));
+    socket.on('close', () => {
+      try {
+        this.onClose(conn);
+      } catch (error) {
+        console.error('[hub] errore in chiusura connessione:', error);
+      }
+    });
     socket.on('error', () => {
       /* 'close' follows and cleans up */
     });
@@ -715,6 +734,16 @@ export class RelayHub {
 
   private sendError(conn: Conn, code: string, message: string): void {
     this.send(conn, { type: 'error', code, message });
+  }
+
+  /** Un'eccezione in un handler resta locale: log e errore al client. */
+  private handleHandlerError(conn: Conn, error: unknown): void {
+    console.error('[hub] errore in un handler:', error);
+    try {
+      this.sendError(conn, 'internal', 'Errore interno del relay');
+    } catch (sendError) {
+      console.error('[hub] impossibile notificare l\'errore al client:', sendError);
+    }
   }
 
   private broadcast(payload: unknown, exceptDeviceId?: string): void {

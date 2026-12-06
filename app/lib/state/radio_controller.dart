@@ -32,6 +32,7 @@ import '../services/push_service.dart';
 import '../services/recording_service.dart';
 import '../services/relay_service.dart';
 import '../services/storage_service.dart';
+import 'ptt_events.dart';
 
 class RadioController extends ChangeNotifier {
   RadioController({required bool firebaseReady})
@@ -99,6 +100,7 @@ class RadioController extends ChangeNotifier {
   String? _pendingChannel;
   String? _talkerDeviceId;
   String? _talkerCallsign;
+  String? _talkerChannelId;
   bool _talkerPriority = false;
   int _audioSeq = 0;
   Future<void> _txChain = Future<void>.value();
@@ -172,10 +174,28 @@ class RadioController extends ChangeNotifier {
   TacticalStatus get myStatus => me?.status ?? TacticalStatus.inService;
   bool get pttPressed => _pttPressed;
   bool get isTransmitting => _transmitting;
-  bool get isBusy => _talkerDeviceId != null && _talkerDeviceId != myId;
+  bool get isBusy => _busyTalker;
   String? get talkerCallsign => _talkerCallsign;
   bool get talkerPriority => _talkerPriority;
   bool get pttPriorityRequested => _pttPriorityRequested;
+
+  /// Il canale è occupato solo se il talker è su quello attivo: una
+  /// trasmissione su un altro canale non deve bloccare la nostra pressione.
+  bool get _busyTalker {
+    final talker = _talkerDeviceId;
+    final channelId = _activeChannelId;
+    return talker != null &&
+        talker != myId &&
+        channelId != null &&
+        _talkerChannelId == channelId;
+  }
+
+  PttLocalState get _localPtt => PttLocalState(
+        pressed: _pttPressed,
+        transmitting: _transmitting,
+        channelId: _pendingChannel,
+        priority: _pttPriorityRequested,
+      );
   SosEvent? get activeSos => _activeSos;
   bool get sirenMuted => _sirenMuted;
   bool get recordingEnabled => _recordingEnabled;
@@ -288,6 +308,7 @@ class RadioController extends ChangeNotifier {
     _ownLocationAt = null;
     _talkerDeviceId = null;
     _talkerCallsign = null;
+    _talkerChannelId = null;
     _talkerPriority = false;
     _pttPressed = false;
     _transmitting = false;
@@ -337,6 +358,7 @@ class RadioController extends ChangeNotifier {
       _authenticated = false;
       _talkerDeviceId = null;
       _talkerCallsign = null;
+      _talkerChannelId = null;
       _talkerPriority = false;
       _audio.clearPlayback();
       if (_transmitting || _pttPressed) {
@@ -564,32 +586,27 @@ class RadioController extends ChangeNotifier {
     final channelId = message['channelId']?.toString();
     final talker = message['talker'];
     final talkerMap = talker is Map<String, dynamic> ? talker : const <String, dynamic>{};
-    _talkerDeviceId = talkerMap['deviceId']?.toString();
+    final talkerDeviceId = talkerMap['deviceId']?.toString();
+    final outcome = applyPttStart(
+      local: _localPtt,
+      myDeviceId: myId,
+      activeChannelId: _activeChannelId,
+      eventChannelId: channelId,
+      talkerDeviceId: talkerDeviceId,
+    );
+    if (!outcome.relevant) {
+      // Trasmissione su un altro canale: la stazione locale non cambia.
+      return;
+    }
+    _talkerDeviceId = talkerDeviceId;
     _talkerCallsign = talkerMap['callsign']?.toString();
+    _talkerChannelId = channelId;
     _talkerPriority = message['priority'] == true;
-    final mine = _talkerDeviceId == myId;
-
-    if (mine) {
-      if (!_pttPressed || _pendingChannel != channelId) {
-        if (channelId != null) {
-          _relay.send({'type': 'ptt_end', 'channelId': channelId});
-        }
-        unawaited(_stopLocalTransmit(notify: false));
-        _notify();
-        return;
-      }
-      _transmitting = true;
-      _pendingChannel = channelId;
+    _applyPttOutcome(outcome);
+    if (_transmitting) {
       unawaited(_startCapture());
       unawaited(WakelockPlus.enable());
       unawaited(HapticFeedback.mediumImpact());
-    } else {
-      if (_transmitting) {
-        unawaited(_stopLocalTransmit(notify: false));
-      }
-      _pttPressed = false;
-      _pendingChannel = null;
-      level.value = 0;
     }
     _notify();
   }
@@ -618,17 +635,42 @@ class RadioController extends ChangeNotifier {
   void _handlePttEnd(Map<String, dynamic> message) {
     final channelId = message['channelId']?.toString();
     final deviceId = message['deviceId']?.toString();
-    if (deviceId == myId ||
-        (channelId != null && channelId == _pendingChannel && _transmitting)) {
-      unawaited(_stopLocalTransmit(notify: false));
+    final outcome = applyPttEnd(
+      local: _localPtt,
+      myDeviceId: myId,
+      activeChannelId: _activeChannelId,
+      eventChannelId: channelId,
+      eventDeviceId: deviceId,
+    );
+    if (!outcome.relevant) {
+      // Fine trasmissione su un altro canale: pressione e talker restano.
+      return;
     }
     _talkerDeviceId = null;
     _talkerCallsign = null;
+    _talkerChannelId = null;
     _talkerPriority = false;
-    _pendingChannel = null;
-    _pttPressed = false;
-    level.value = 0;
+    _applyPttOutcome(outcome);
     _notify();
+  }
+
+  /// Applica alla stazione locale l'esito di un evento PTT: invia l'eventuale
+  /// `ptt_end` correttivo, ferma la cattura e allinea lo stato.
+  void _applyPttOutcome(PttEventOutcome outcome) {
+    final sendEndFor = outcome.sendEndFor;
+    if (sendEndFor != null) {
+      _relay.send({'type': 'ptt_end', 'channelId': sendEndFor});
+    }
+    if (outcome.stopCapture) {
+      unawaited(_stopLocalTransmit(notify: false));
+    }
+    _pttPressed = outcome.local.pressed;
+    _transmitting = outcome.local.transmitting;
+    _pendingChannel = outcome.local.channelId;
+    _pttPriorityRequested = outcome.local.priority;
+    if (!_pttPressed && !_transmitting) {
+      level.value = 0;
+    }
   }
 
   void _handlePttDenied(Map<String, dynamic> message) {
@@ -636,6 +678,7 @@ class RadioController extends ChangeNotifier {
     final talkerMap = talker is Map<String, dynamic> ? talker : const <String, dynamic>{};
     _talkerDeviceId = talkerMap['deviceId']?.toString();
     _talkerCallsign = talkerMap['callsign']?.toString();
+    _talkerChannelId = message['channelId']?.toString();
     unawaited(_stopLocalTransmit(notify: false));
     _setNotice(
       'Canale occupato${_talkerCallsign != null ? ' da ${_talkerCallsign!}' : ''}. Attendi il fine trasmissione.',
@@ -959,7 +1002,7 @@ class RadioController extends ChangeNotifier {
       _setNotice('Imposta la chiave del canale prima di trasmettere.');
       return;
     }
-    if (_talkerDeviceId != null && _talkerDeviceId != myId && !(priority && isCommander)) {
+    if (_busyTalker && !(priority && isCommander)) {
       _setNotice(
         'Canale occupato${_talkerCallsign != null ? ' da ${_talkerCallsign!}' : ''}.',
       );
