@@ -6,7 +6,10 @@ plugins {
 
 android {
     namespace = "com.tacticalradio.tactical_radio"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android compila contro l'SDK 37: con il valore di
+    // default di Flutter (36) la build di release si ferma sul controllo
+    // delle AAR metadata. Il compileSdk è indipendente da targetSdk e minSdk.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
