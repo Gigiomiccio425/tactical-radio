@@ -1,0 +1,749 @@
+import type { Server } from 'node:http';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { verifyDeviceToken } from './auth';
+import { clientMessageSchema } from './protocol';
+import type { PushService } from './push';
+import type { JsonStore } from './store';
+import type {
+  Channel,
+  Device,
+  Envelope,
+  MemberView,
+  SosEvent,
+  StoredMessage,
+  TacticalStatus,
+} from './types';
+import { toPublicDevice } from './types';
+
+const AUTH_TIMEOUT_MS = 15_000;
+const TALK_TIMEOUT_MS = 6_000;
+const HEARTBEAT_MS = 30_000;
+const MAX_RATE_PER_SECOND = 90;
+
+interface Talker {
+  deviceId: string;
+  callsign: string;
+  priority: boolean;
+  timer: NodeJS.Timeout;
+}
+
+interface Conn {
+  socket: WebSocket;
+  device?: Device;
+  channels: Set<string>;
+  status: TacticalStatus;
+  transmit?: {
+    channelId: string;
+    timer: NodeJS.Timeout;
+    startedAt: number;
+  };
+  authTimer?: NodeJS.Timeout;
+  rateWindow: number;
+  rateCount: number;
+  alive: boolean;
+}
+
+export interface HubOptions {
+  serverName: string;
+}
+
+export class RelayHub {
+  private readonly wss: WebSocketServer;
+  private readonly conns = new Map<WebSocket, Conn>();
+  private readonly online = new Map<string, Set<WebSocket>>();
+  private readonly statuses = new Map<string, TacticalStatus>();
+  private readonly batteries = new Map<string, number>();
+  private readonly talkers = new Map<string, Talker>();
+  private readonly heartbeat: NodeJS.Timeout;
+  private closed = false;
+
+  constructor(
+    server: Server,
+    private readonly store: JsonStore,
+    private readonly push: PushService,
+    private readonly options: HubOptions,
+  ) {
+    this.wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
+    this.wss.on('connection', (socket) => this.onConnection(socket));
+    this.heartbeat = setInterval(() => this.pingAll(), HEARTBEAT_MS);
+    this.heartbeat.unref();
+  }
+
+  isOnline(deviceId: string): boolean {
+    const sockets = this.online.get(deviceId);
+    return Boolean(sockets && sockets.size > 0);
+  }
+
+  onlineCount(): number {
+    return this.online.size;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    clearInterval(this.heartbeat);
+    for (const talker of this.talkers.values()) {
+      clearTimeout(talker.timer);
+    }
+    this.talkers.clear();
+    for (const conn of this.conns.values()) {
+      if (conn.authTimer) {
+        clearTimeout(conn.authTimer);
+      }
+      if (conn.transmit) {
+        clearTimeout(conn.transmit.timer);
+      }
+      conn.socket.terminate();
+    }
+    this.conns.clear();
+    await new Promise<void>((resolve) => {
+      this.wss.close(() => resolve());
+    });
+  }
+
+  disconnectDevice(deviceId: string): void {
+    for (const [socket, conn] of this.conns) {
+      if (conn.device?.id === deviceId) {
+        socket.close(4003, 'revoked');
+      }
+    }
+  }
+
+  announceChannel(channel: Channel): void {
+    this.broadcast({ type: 'channel_created', channel });
+  }
+
+  createSosFromDevice(
+    device: Device,
+    input: { lat?: number; lng?: number; accuracy?: number; message?: string },
+  ): SosEvent {
+    const event = this.store.addSos({
+      deviceId: device.id,
+      callsign: device.callsign,
+      ...(input.lat !== undefined ? { lat: input.lat } : {}),
+      ...(input.lng !== undefined ? { lng: input.lng } : {}),
+      ...(input.accuracy !== undefined ? { accuracy: input.accuracy } : {}),
+      ...(input.message ? { message: input.message.slice(0, 240) } : {}),
+    });
+
+    this.broadcast({ type: 'sos', event });
+    const targets = this.push.targetsFromDevices(
+      this.store.listDevices().filter((candidate) => candidate.pushToken),
+      device.id,
+    );
+    void this.push.send(targets, {
+      title: `SOS · ${device.callsign}`,
+      body: input.message?.slice(0, 120) || 'Richiesta di soccorso',
+      data: {
+        type: 'sos',
+        sosId: event.id,
+      },
+    });
+    return event;
+  }
+
+  acknowledgeSos(
+    device: Device,
+    sosId: string,
+  ): { event: SosEvent; alreadyAcknowledged: boolean } | null {
+    const existing = this.store.findSos(sosId);
+    if (!existing || existing.status !== 'active') {
+      return null;
+    }
+    const alreadyAcknowledged = existing.acknowledgedBy.includes(device.id);
+    const event = this.store.acknowledgeSos(sosId, device.id) ?? existing;
+    if (!alreadyAcknowledged) {
+      this.broadcast({
+        type: 'sos_ack',
+        sosId,
+        deviceId: device.id,
+        callsign: device.callsign,
+        acknowledgedBy: event.acknowledgedBy,
+      });
+    }
+    return { event, alreadyAcknowledged };
+  }
+
+  resolveSos(device: Device, sosId: string): SosEvent | null {
+    const event = this.store.findSos(sosId);
+    if (!event || event.status !== 'active') {
+      return null;
+    }
+    if (event.deviceId !== device.id && device.role !== 'commander') {
+      throw new Error('forbidden');
+    }
+    return this.finishSos(sosId, device.callsign);
+  }
+
+  resolveSosAsAdmin(sosId: string): SosEvent | null {
+    return this.finishSos(sosId, 'ADMIN');
+  }
+
+  private finishSos(sosId: string, resolvedBy: string): SosEvent | null {
+    const resolved = this.store.resolveSos(sosId, resolvedBy);
+    if (!resolved) {
+      return null;
+    }
+    this.broadcast({
+      type: 'sos_resolved',
+      sosId,
+      resolvedBy,
+      resolvedAt: resolved.resolvedAt ?? new Date().toISOString(),
+    });
+    return resolved;
+  }
+
+  private onConnection(socket: WebSocket): void {
+    const conn: Conn = {
+      socket,
+      channels: new Set(),
+      status: '10-8',
+      rateWindow: Date.now(),
+      rateCount: 0,
+      alive: true,
+    };
+    this.conns.set(socket, conn);
+    conn.authTimer = setTimeout(() => {
+      if (!conn.device) {
+        socket.close(4001, 'auth timeout');
+      }
+    }, AUTH_TIMEOUT_MS);
+    conn.authTimer.unref();
+
+    socket.on('pong', () => {
+      conn.alive = true;
+    });
+    socket.on('message', (data: RawData) => {
+      void this.onRaw(conn, data);
+    });
+    socket.on('close', () => this.onClose(conn));
+    socket.on('error', () => {
+      /* 'close' follows and cleans up */
+    });
+  }
+
+  private onRaw(conn: Conn, data: RawData): void {
+    const now = Date.now();
+    if (now - conn.rateWindow > 1000) {
+      conn.rateWindow = now;
+      conn.rateCount = 0;
+    }
+    conn.rateCount += 1;
+    if (conn.rateCount > MAX_RATE_PER_SECOND) {
+      this.sendError(conn, 'rate_limited', 'Troppi messaggi al secondo');
+      return;
+    }
+
+    const text = Buffer.isBuffer(data)
+      ? data.toString('utf8')
+      : Array.isArray(data)
+        ? Buffer.concat(data).toString('utf8')
+        : Buffer.from(data).toString('utf8');
+    if (text.length > 32 * 1024) {
+      conn.socket.close(1009, 'message too large');
+      return;
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(text);
+    } catch {
+      this.sendError(conn, 'bad_message', 'JSON non valido');
+      return;
+    }
+    const parsed = clientMessageSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      this.sendError(conn, 'bad_message', 'Messaggio non valido');
+      return;
+    }
+    const message = parsed.data;
+
+    if (message.type === 'auth') {
+      this.handleAuth(conn, message.token);
+      return;
+    }
+    if (!conn.device) {
+      this.sendError(conn, 'not_authed', 'Autenticazione richiesta');
+      conn.socket.close(4003, 'not authenticated');
+      return;
+    }
+
+    switch (message.type) {
+      case 'ping':
+        this.send(conn, { type: 'pong', at: Date.now() });
+        break;
+      case 'join_channel':
+        this.joinChannel(conn, message.channelId);
+        break;
+      case 'leave_channel':
+        this.leaveChannel(conn, message.channelId);
+        break;
+      case 'ptt_start':
+        this.startPtt(conn, message.channelId, message.priority === true);
+        break;
+      case 'ptt_end':
+        this.stopPtt(conn, message.channelId);
+        break;
+      case 'audio':
+        this.relayAudio(conn, message.channelId, message.seq, message.envelope);
+        break;
+      case 'message':
+        this.relayMessage(conn, message.channelId, message.envelope);
+        break;
+      case 'location':
+        this.relayLocation(conn, message);
+        break;
+      case 'status':
+        this.relayStatus(conn, message.status);
+        break;
+      case 'sos':
+        this.createSosFromDevice(conn.device, message);
+        break;
+      case 'sos_ack':
+        this.handleSosAck(conn, message.sosId);
+        break;
+      case 'sos_resolve':
+        this.handleSosResolve(conn, message.sosId);
+        break;
+      default:
+        this.sendError(conn, 'bad_message', 'Tipo non gestito');
+    }
+  }
+
+  private handleAuth(conn: Conn, token: string): void {
+    if (conn.device) {
+      return;
+    }
+    const payload = verifyDeviceToken(this.store.metaData.secret, token);
+    if (!payload) {
+      this.sendError(conn, 'unauthorized', 'Token non valido o scaduto');
+      conn.socket.close(4003, 'unauthorized');
+      return;
+    }
+    const device = this.store.findDevice(payload.sub);
+    if (!device || device.revoked) {
+      this.sendError(conn, 'unauthorized', 'Dispositivo non autorizzato');
+      conn.socket.close(4003, 'unauthorized');
+      return;
+    }
+
+    conn.device = device;
+    if (conn.authTimer) {
+      clearTimeout(conn.authTimer);
+      conn.authTimer = undefined;
+    }
+    this.statuses.set(device.id, this.statuses.get(device.id) ?? '10-8');
+    this.store.touchDevice(device.id);
+    for (const channelId of device.channels) {
+      if (this.store.findChannel(channelId)) {
+        conn.channels.add(channelId);
+      }
+    }
+    let sockets = this.online.get(device.id);
+    if (!sockets) {
+      sockets = new Set();
+      this.online.set(device.id, sockets);
+    }
+    sockets.add(conn.socket);
+
+    this.send(conn, {
+      type: 'auth_ok',
+      device: toPublicDevice(device),
+      server: {
+        name: this.options.serverName,
+      },
+      channels: this.store.listChannels(),
+      members: this.store.listDevices().map((candidate) => this.memberView(candidate)),
+      activeSos: this.store.activeSos(),
+      serverTime: new Date().toISOString(),
+    });
+    this.broadcast({ type: 'presence', member: this.memberView(device) });
+  }
+
+  private joinChannel(conn: Conn, channelId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const channel = this.store.findChannel(channelId);
+    if (!channel) {
+      this.sendError(conn, 'unknown_channel', 'Canale inesistente');
+      return;
+    }
+    if (!conn.channels.has(channel.id)) {
+      conn.channels.add(channel.id);
+      this.store.addChannelToDevice(device.id, channel.id);
+    }
+    this.send(conn, {
+      type: 'channel_joined',
+      channel,
+      members: this.membersOfChannel(channel.id),
+      messages: this.store.messagesForChannel(channel.id, 80),
+    });
+    this.broadcast({ type: 'presence', member: this.memberView(device) });
+  }
+
+  private leaveChannel(conn: Conn, channelId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    conn.channels.delete(channelId);
+    this.store.removeChannelFromDevice(device.id, channelId);
+    this.send(conn, { type: 'channel_left', channelId });
+    this.broadcast({ type: 'presence', member: this.memberView(device) });
+  }
+
+  private startPtt(conn: Conn, channelId: string, requestedPriority: boolean): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!conn.channels.has(channelId) || !this.store.findChannel(channelId)) {
+      this.sendError(conn, 'not_member', 'Non sei iscritto a questo canale');
+      return;
+    }
+    const wantsPriority = requestedPriority && device.role === 'commander';
+    const current = this.talkers.get(channelId);
+    if (current) {
+      if (current.deviceId === device.id) {
+        return;
+      }
+      if (!wantsPriority) {
+        this.send(conn, {
+          type: 'ptt_denied',
+          channelId,
+          reason: 'busy',
+          talker: {
+            deviceId: current.deviceId,
+            callsign: current.callsign,
+          },
+        });
+        return;
+      }
+      this.endTalker(channelId, 'interrupted');
+    }
+    if (conn.transmit) {
+      this.endTalker(conn.transmit.channelId, 'released');
+    }
+
+    const timer = this.watchdog(channelId);
+    const talker: Talker = {
+      deviceId: device.id,
+      callsign: device.callsign,
+      priority: wantsPriority,
+      timer,
+    };
+    this.talkers.set(channelId, talker);
+    conn.transmit = {
+      channelId,
+      timer,
+      startedAt: Date.now(),
+    };
+    this.broadcastChannel(channelId, {
+      type: 'ptt_start',
+      channelId,
+      talker: {
+        deviceId: device.id,
+        callsign: device.callsign,
+      },
+      priority: wantsPriority,
+      since: new Date().toISOString(),
+    });
+  }
+
+  private stopPtt(conn: Conn, channelId: string): void {
+    const talker = this.talkers.get(channelId);
+    if (talker && conn.device && talker.deviceId === conn.device.id) {
+      this.endTalker(channelId, 'released');
+    }
+  }
+
+  private endTalker(channelId: string, reason: string): void {
+    const talker = this.talkers.get(channelId);
+    if (!talker) {
+      return;
+    }
+    this.talkers.delete(channelId);
+    clearTimeout(talker.timer);
+    for (const conn of this.conns.values()) {
+      if (conn.transmit?.channelId === channelId) {
+        clearTimeout(conn.transmit.timer);
+        conn.transmit = undefined;
+      }
+    }
+    this.broadcastChannel(channelId, {
+      type: 'ptt_end',
+      channelId,
+      deviceId: talker.deviceId,
+      callsign: talker.callsign,
+      reason,
+    });
+  }
+
+  private watchdog(channelId: string): NodeJS.Timeout {
+    const timer = setTimeout(() => {
+      this.endTalker(channelId, 'timeout');
+    }, TALK_TIMEOUT_MS);
+    timer.unref();
+    return timer;
+  }
+
+  private relayAudio(conn: Conn, channelId: string, seq: number, envelope: Envelope): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const talker = this.talkers.get(channelId);
+    if (!talker || talker.deviceId !== device.id || conn.transmit?.channelId !== channelId) {
+      this.sendError(conn, 'not_transmitting', 'Non stai trasmettendo su questo canale');
+      return;
+    }
+    if (Buffer.byteLength(envelope.ciphertext, 'base64') > 8192) {
+      this.sendError(conn, 'bad_message', 'Frame audio troppo grande');
+      return;
+    }
+    clearTimeout(talker.timer);
+    talker.timer = this.watchdog(channelId);
+    this.broadcastChannel(
+      channelId,
+      {
+        type: 'audio',
+        channelId,
+        from: device.id,
+        callsign: device.callsign,
+        seq,
+        envelope,
+        sentAt: new Date().toISOString(),
+      },
+      device.id,
+    );
+  }
+
+  private relayMessage(conn: Conn, channelId: string, envelope: Envelope): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const channel = this.store.findChannel(channelId);
+    if (!channel) {
+      this.sendError(conn, 'unknown_channel', 'Canale inesistente');
+      return;
+    }
+    if (!conn.channels.has(channelId)) {
+      this.sendError(conn, 'not_member', 'Non sei iscritto a questo canale');
+      return;
+    }
+    const stored = this.store.addMessage({
+      channelId,
+      fromDeviceId: device.id,
+      fromCallsign: device.callsign,
+      envelope,
+    });
+    this.broadcastChannel(channelId, { type: 'message', message: stored });
+
+    const targets = this.push.targetsFromDevices(
+      this.store
+        .listDevices()
+        .filter(
+          (candidate) =>
+            candidate.channels.includes(channelId) && !this.isOnline(candidate.id),
+        ),
+      device.id,
+    );
+    if (targets.length > 0) {
+      void this.push.send(targets, {
+        title: `${device.callsign} · ${channel.name}`,
+        body: 'Nuovo messaggio cifrato',
+        data: {
+          type: 'message',
+          channelId,
+          messageId: stored.id,
+        },
+      });
+    }
+  }
+
+  private relayLocation(
+    conn: Conn,
+    message: {
+      lat: number;
+      lng: number;
+      accuracy?: number;
+      speed?: number;
+      heading?: number;
+      battery?: number;
+    },
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const point = {
+      lat: message.lat,
+      lng: message.lng,
+      ...(message.accuracy !== undefined ? { accuracy: message.accuracy } : {}),
+      at: new Date().toISOString(),
+    };
+    this.store.updateLocation(device.id, point);
+    if (message.battery !== undefined) {
+      this.batteries.set(device.id, message.battery);
+    }
+    this.broadcast({
+      type: 'location',
+      deviceId: device.id,
+      callsign: device.callsign,
+      ...point,
+      speed: message.speed ?? null,
+      heading: message.heading ?? null,
+      battery: message.battery ?? this.batteries.get(device.id) ?? null,
+    });
+  }
+
+  private relayStatus(conn: Conn, status: TacticalStatus): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    conn.status = status;
+    this.statuses.set(device.id, status);
+    this.broadcast({
+      type: 'status',
+      deviceId: device.id,
+      callsign: device.callsign,
+      status,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private handleSosAck(conn: Conn, sosId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const result = this.acknowledgeSos(device, sosId);
+    if (!result) {
+      this.sendError(conn, 'sos_not_found', 'SOS inesistente o già chiuso');
+    }
+  }
+
+  private handleSosResolve(conn: Conn, sosId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    try {
+      const event = this.resolveSos(device, sosId);
+      if (!event) {
+        this.sendError(conn, 'sos_not_found', 'SOS inesistente o già chiuso');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'forbidden') {
+        this.sendError(conn, 'forbidden', 'Solo il creatore o un comandante può chiudere il SOS');
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  private memberView(device: Device): MemberView {
+    return {
+      deviceId: device.id,
+      callsign: device.callsign,
+      role: device.role,
+      online: this.isOnline(device.id),
+      status: this.statuses.get(device.id) ?? '10-7',
+      channels: [...device.channels],
+      lastSeenAt: device.lastSeenAt ?? null,
+      location: device.lastLocation ?? null,
+      battery: this.batteries.get(device.id) ?? null,
+    };
+  }
+
+  private membersOfChannel(channelId: string): MemberView[] {
+    return this.store
+      .listDevices()
+      .filter((device) => device.channels.includes(channelId))
+      .map((device) => this.memberView(device));
+  }
+
+  private onClose(conn: Conn): void {
+    if (conn.authTimer) {
+      clearTimeout(conn.authTimer);
+    }
+    if (conn.transmit) {
+      this.endTalker(conn.transmit.channelId, 'offline');
+    }
+    this.conns.delete(conn.socket);
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const sockets = this.online.get(device.id);
+    if (sockets) {
+      sockets.delete(conn.socket);
+      if (sockets.size === 0) {
+        this.online.delete(device.id);
+      }
+    }
+    this.store.touchDevice(device.id);
+    this.broadcast({ type: 'presence', member: this.memberView(device) });
+  }
+
+  private pingAll(): void {
+    for (const conn of this.conns.values()) {
+      if (!conn.alive) {
+        conn.socket.terminate();
+        continue;
+      }
+      conn.alive = false;
+      try {
+        conn.socket.ping();
+      } catch {
+        conn.socket.terminate();
+      }
+    }
+  }
+
+  private send(conn: Conn, payload: unknown): void {
+    if (conn.socket.readyState === WebSocket.OPEN) {
+      conn.socket.send(JSON.stringify(payload));
+    }
+  }
+
+  private sendError(conn: Conn, code: string, message: string): void {
+    this.send(conn, { type: 'error', code, message });
+  }
+
+  private broadcast(payload: unknown, exceptDeviceId?: string): void {
+    const data = JSON.stringify(payload);
+    for (const conn of this.conns.values()) {
+      if (!conn.device || conn.device.id === exceptDeviceId) {
+        continue;
+      }
+      if (conn.socket.readyState === WebSocket.OPEN) {
+        conn.socket.send(data);
+      }
+    }
+  }
+
+  private broadcastChannel(
+    channelId: string,
+    payload: unknown,
+    exceptDeviceId?: string,
+  ): void {
+    const data = JSON.stringify(payload);
+    for (const conn of this.conns.values()) {
+      if (!conn.device || !conn.channels.has(channelId) || conn.device.id === exceptDeviceId) {
+        continue;
+      }
+      if (conn.socket.readyState === WebSocket.OPEN) {
+        conn.socket.send(data);
+      }
+    }
+  }
+}
+
+export type { Channel, StoredMessage };

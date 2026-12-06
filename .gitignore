@@ -1,0 +1,23 @@
+.env
+server/.env
+data/
+server/data/
+server/node_modules/
+server/dist/
+server/coverage/
+*.log
+
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/android/.gradle/
+app/android/local.properties
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/ephemeral/
+
+# Firebase configuration contains project identifiers, not secrets, but is
+# environment-specific: keep it out of the shared repository.
+app/android/app/google-services.json
+app/ios/Runner/GoogleService-Info.plist

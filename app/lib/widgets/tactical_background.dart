@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+
+import '../core/theme.dart';
+
+class TacticalBackground extends StatelessWidget {
+  const TacticalBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [TacColors.bg, TacColors.bgDeep],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _GridPainter(),
+        child: SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _GridPainter extends CustomPainter {
+  const _GridPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = TacColors.primary.withValues(alpha: 0.026)
+      ..strokeWidth = 0.6;
+    for (var x = 0.0; x < size.width; x += 48) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (var y = 0.0; y < size.height; y += 48) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          TacColors.primary.withValues(alpha: 0.055),
+          Colors.transparent,
+        ],
+      ).createShader(
+        Rect.fromCircle(
+          center: Offset(size.width * 0.8, size.height * 0.05),
+          radius: size.width * 0.7,
+        ),
+      );
+    canvas.drawRect(Offset.zero & size, glowPaint);
+
+    final bottomGlow = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          TacColors.amber.withValues(alpha: 0.025),
+          Colors.transparent,
+        ],
+      ).createShader(
+        Rect.fromCircle(
+          center: Offset(size.width * 0.1, size.height),
+          radius: size.width * 0.55,
+        ),
+      );
+    canvas.drawRect(Offset.zero & size, bottomGlow);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class TacticalScaffold extends StatelessWidget {
+  const TacticalScaffold({
+    super.key,
+    required this.child,
+    this.appBar,
+    this.bottomNavigationBar,
+    this.resizeToAvoidBottomInset = true,
+  });
+
+  final Widget child;
+  final PreferredSizeWidget? appBar;
+  final Widget? bottomNavigationBar;
+  final bool resizeToAvoidBottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: TacColors.bg,
+      appBar: appBar,
+      bottomNavigationBar: bottomNavigationBar,
+      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: TacticalBackground()),
+          SafeArea(child: child),
+        ],
+      ),
+    );
+  }
+}

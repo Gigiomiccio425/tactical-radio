@@ -1,0 +1,27 @@
+services:
+  app_proxy:
+    image: getumbrel/app-proxy:1.0.0
+    container_name: tactical-radio-relay_app_proxy_1
+    restart: on-failure
+    depends_on:
+      - app
+    environment:
+      APP_HOST: tactical-radio-relay_app_1
+      APP_PORT: 3000
+
+  app:
+    image: ghcr.io/your-org/tactical-radio-relay:1.0.0
+    container_name: tactical-radio-relay_app_1
+    restart: on-failure
+    stop_grace_period: 30s
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      SERVER_NAME: ${APP_SERVER_NAME:-Tactical Relay}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      PAIRING_TTL_MINUTES: ${PAIRING_TTL_MINUTES:-15}
+      TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
+      FCM_SERVICE_ACCOUNT: /data/fcm-service-account.json

@@ -1,0 +1,66 @@
+name: tactical_radio
+description: "Radio tattica PTT con relay Umbrel, canali cifrati, mappa e SOS."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  provider: ^6.1.5+1
+  http: ^1.6.0
+  web_socket_channel: ^3.0.3
+  flutter_secure_storage: ^11.2.0
+  shared_preferences: ^2.5.6
+  uuid: ^4.6.0
+  cryptography: ^2.9.0
+  intl: ^0.20.3
+  collection: ^1.19.1
+  path_provider: ^2.1.6
+  flutter_map: ^8.4.0
+  flutter_map_cache: ^2.1.2
+  http_cache_file_store: ^3.1.0
+  latlong2: ^0.10.1
+  geolocator: ^14.0.1
+  permission_handler: ^13.0.2
+  mobile_scanner: ^7.5.0
+  qr_flutter: ^4.1.0
+  url_launcher: ^6.3.3
+  just_audio: ^0.10.6
+  wakelock_plus: ^1.8.2
+  record: ^7.2.0
+  flutter_pcm_sound: ^3.3.3
+  audio_session: ^0.2.4
+  flutter_foreground_task: ^11.0.3
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/audio/siren.wav
+    - assets/fonts/OFL-BarlowCondensed.txt
+    - assets/fonts/OFL-JetBrainsMono.txt
+  fonts:
+    - family: BarlowCondensed
+      fonts:
+        - asset: assets/fonts/BarlowCondensed-Regular.ttf
+        - asset: assets/fonts/BarlowCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BarlowCondensed-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700

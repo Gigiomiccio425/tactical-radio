@@ -1,0 +1,21 @@
+services:
+  relay:
+    build:
+      context: ./server
+    image: tactical-radio-relay:1.0.0
+    container_name: tactical-radio-relay
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      SERVER_NAME: ${SERVER_NAME:-Tactical Relay}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      PAIRING_TTL_MINUTES: ${PAIRING_TTL_MINUTES:-15}
+      TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
+      FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-/data/fcm-service-account.json}
+      TRUST_PROXY: "1"
+    volumes:
+      - ./data:/data
