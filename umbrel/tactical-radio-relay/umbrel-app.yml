@@ -9,10 +9,10 @@ description: >-
   posizione, messaggi cifrati end-to-end e allarmi SOS. Le chiavi dei canali
   restano sui telefoni: il relay inoltra solo envelope AES-256-GCM.
 developer: Tactical Radio
-website: https://github.com/your-org/tactical-radio
+website: https://github.com/Gigiomiccio425/tactical-radio
 dependencies: []
-repo: https://github.com/your-org/tactical-radio
-support: https://github.com/your-org/tactical-radio/issues
+repo: https://github.com/Gigiomiccio425/tactical-radio
+support: https://github.com/Gigiomiccio425/tactical-radio/issues
 port: 3000
 gallery: []
 path: ""

@@ -2,7 +2,7 @@
 
 Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Docker sul tuo Umbrel (o a qualsiasi host Docker) e offre canali, push-to-talk, messaggi cifrati, posizione live, mappa e SOS. Nessun servizio cloud proprietario: il relay è tuo, le chiavi dei canali restano sui telefoni.
 
-> **Stato**: MVP completo + funzioni tattiche (SOS, mappa, E2EE, priorità, registrazioni, messaggi rapidi). Il relay è verificato con build e test automatici; l'app è verificata con `flutter analyze` e un widget test. Le build native Android/iOS e le notifiche push reali richiedono SDK, firma e file Firebase che non sono inclusi in questo repository.
+> **Stato**: MVP completo + funzioni tattiche (SOS, mappa, E2EE, priorità, registrazioni, messaggi rapidi). Il relay è verificato con build e test automatici; l'app è verificata con `flutter analyze` e 44 test client. Le build native Android/iOS e le notifiche push reali richiedono SDK, firma e file Firebase che non sono inclusi in questo repository.
 
 ## Funzioni
 
@@ -105,7 +105,7 @@ L'app abilita il traffico HTTP in chiaro solo per il self-hosting locale. In pro
 
 ## Umbrel
 
-La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine nel compose è un segnaposto: sostituisci `ghcr.io/your-org/tactical-radio-relay:1.0.0` con la tua immagine pubblicata.
+La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.0.0` e `sha-…`.
 
 ```bash
 docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.0.0 ./server
