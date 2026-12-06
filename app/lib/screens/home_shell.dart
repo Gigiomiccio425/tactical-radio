@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
 import '../state/radio_controller.dart';
+import '../widgets/comms_widget.dart';
 import '../widgets/notice_banner.dart';
 import '../widgets/sos_banner.dart';
 import '../widgets/tactical_background.dart';
@@ -11,7 +12,6 @@ import 'channels_screen.dart';
 import 'chat_screen.dart';
 import 'map_screen.dart';
 import 'radio_screen.dart';
-import 'sos_screen.dart';
 import 'team_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -32,16 +32,13 @@ class _HomeShellState extends State<HomeShell> {
     setState(() => _index = index);
   }
 
-  void _openSos() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SosScreen()),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<RadioController>();
-    final totalUnread = controller.unread.values.fold<int>(0, (sum, value) => sum + value);
+    final totalUnread = controller.unread.values.fold<int>(
+      0,
+      (sum, value) => sum + value,
+    );
     return Scaffold(
       backgroundColor: TacColors.bg,
       resizeToAvoidBottomInset: true,
@@ -61,22 +58,26 @@ class _HomeShellState extends State<HomeShell> {
                       RadioScreen(
                         onOpenChat: () => _select(4),
                         onOpenChannels: () => _select(1),
+                        onOpenMap: () => _select(2),
                       ),
                       const ChannelsScreen(),
                       MapScreen(onOpenChat: () => _select(4)),
                       TeamScreen(onOpenChat: () => _select(4)),
-                      const ChatScreen(),
+                      ChatScreen(onOpenMap: () => _select(2)),
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          if (_index != 4)
+          if (_index != 0 && _index != 4)
             Positioned(
-              right: 14,
-              bottom: 14,
-              child: _SosFab(onTap: _openSos),
+              right: 12,
+              bottom: 12,
+              child: CommsWidget(
+                onOpenChat: () => _select(4),
+                onOpenMap: () => _select(2),
+              ),
             ),
         ],
       ),
@@ -84,50 +85,6 @@ class _HomeShellState extends State<HomeShell> {
         index: _index,
         unreadChat: totalUnread,
         onSelect: _select,
-      ),
-    );
-  }
-}
-
-class _SosFab extends StatelessWidget {
-  const _SosFab({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 58,
-        height: 58,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: const Color(0xFF240A0A),
-          border: Border.all(color: TacColors.red, width: 1.4),
-          boxShadow: [
-            BoxShadow(
-              color: TacColors.red.withValues(alpha: 0.28),
-              blurRadius: 18,
-              spreadRadius: 2,
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.sos_rounded, color: TacColors.red, size: 22),
-            Text(
-              'SOS',
-              style: TacType.mono(
-                size: 7.5,
-                weight: FontWeight.w700,
-                color: TacColors.red,
-                letterSpacing: 1,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -191,7 +148,9 @@ class _TacticalNav extends StatelessWidget {
                                 Icon(
                                   item.$1,
                                   size: 21,
-                                  color: active ? TacColors.primary : TacColors.dim,
+                                  color: active
+                                      ? TacColors.primary
+                                      : TacColors.dim,
                                 ),
                                 if (i == 4 && unreadChat > 0)
                                   Positioned(

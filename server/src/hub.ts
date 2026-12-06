@@ -53,7 +53,9 @@ export class RelayHub {
   private readonly online = new Map<string, Set<WebSocket>>();
   private readonly statuses = new Map<string, TacticalStatus>();
   private readonly batteries = new Map<string, number>();
-  private readonly talkers = new Map<string, Talker>();
+  // PTT full-duplex: più operatori possono trasmettere sullo stesso canale.
+  // La mappa è canale -> dispositivo -> talker.
+  private readonly talkers = new Map<string, Map<string, Talker>>();
   private readonly heartbeat: NodeJS.Timeout;
   private closed = false;
 
@@ -91,8 +93,10 @@ export class RelayHub {
     }
     this.closed = true;
     clearInterval(this.heartbeat);
-    for (const talker of this.talkers.values()) {
-      clearTimeout(talker.timer);
+    for (const byDevice of this.talkers.values()) {
+      for (const talker of byDevice.values()) {
+        clearTimeout(talker.timer);
+      }
     }
     this.talkers.clear();
     for (const conn of this.conns.values()) {
@@ -425,37 +429,28 @@ export class RelayHub {
       return;
     }
     const wantsPriority = requestedPriority && device.role === 'commander';
-    const current = this.talkers.get(channelId);
-    if (current) {
-      if (current.deviceId === device.id) {
-        return;
-      }
-      if (!wantsPriority) {
-        this.send(conn, {
-          type: 'ptt_denied',
-          channelId,
-          reason: 'busy',
-          talker: {
-            deviceId: current.deviceId,
-            callsign: current.callsign,
-          },
-        });
-        return;
-      }
-      this.endTalker(channelId, 'interrupted');
-    }
-    if (conn.transmit) {
-      this.endTalker(conn.transmit.channelId, 'released');
+    // Un dispositivo usa un solo microfono alla volta: se stava trasmettendo
+    // su un altro canale, chiude quella trasmissione.
+    if (conn.transmit && conn.transmit.channelId !== channelId) {
+      this.endTalker(conn.transmit.channelId, device.id, 'released');
     }
 
-    const timer = this.watchdog(channelId);
+    let byDevice = this.talkers.get(channelId);
+    if (byDevice?.has(device.id)) {
+      return;
+    }
+    if (!byDevice) {
+      byDevice = new Map<string, Talker>();
+      this.talkers.set(channelId, byDevice);
+    }
+    const timer = this.watchdog(channelId, device.id);
     const talker: Talker = {
       deviceId: device.id,
       callsign: device.callsign,
       priority: wantsPriority,
       timer,
     };
-    this.talkers.set(channelId, talker);
+    byDevice.set(device.id, talker);
     conn.transmit = {
       channelId,
       timer,
@@ -474,21 +469,28 @@ export class RelayHub {
   }
 
   private stopPtt(conn: Conn, channelId: string): void {
-    const talker = this.talkers.get(channelId);
-    if (talker && conn.device && talker.deviceId === conn.device.id) {
-      this.endTalker(channelId, 'released');
-    }
-  }
-
-  private endTalker(channelId: string, reason: string): void {
-    const talker = this.talkers.get(channelId);
-    if (!talker) {
+    if (!conn.device) {
       return;
     }
-    this.talkers.delete(channelId);
+    this.endTalker(channelId, conn.device.id, 'released');
+  }
+
+  private endTalker(channelId: string, deviceId: string, reason: string): void {
+    const byDevice = this.talkers.get(channelId);
+    const talker = byDevice?.get(deviceId);
+    if (!byDevice || !talker) {
+      return;
+    }
+    byDevice.delete(deviceId);
+    if (byDevice.size === 0) {
+      this.talkers.delete(channelId);
+    }
     clearTimeout(talker.timer);
     for (const conn of this.conns.values()) {
-      if (conn.transmit?.channelId === channelId) {
+      if (
+        conn.device?.id === deviceId &&
+        conn.transmit?.channelId === channelId
+      ) {
         clearTimeout(conn.transmit.timer);
         conn.transmit = undefined;
       }
@@ -502,9 +504,9 @@ export class RelayHub {
     });
   }
 
-  private watchdog(channelId: string): NodeJS.Timeout {
+  private watchdog(channelId: string, deviceId: string): NodeJS.Timeout {
     const timer = setTimeout(() => {
-      this.endTalker(channelId, 'timeout');
+      this.endTalker(channelId, deviceId, 'timeout');
     }, TALK_TIMEOUT_MS);
     timer.unref();
     return timer;
@@ -515,8 +517,8 @@ export class RelayHub {
     if (!device) {
       return;
     }
-    const talker = this.talkers.get(channelId);
-    if (!talker || talker.deviceId !== device.id || conn.transmit?.channelId !== channelId) {
+    const talker = this.talkers.get(channelId)?.get(device.id);
+    if (!talker || conn.transmit?.channelId !== channelId) {
       this.sendError(conn, 'not_transmitting', 'Non stai trasmettendo su questo canale');
       return;
     }
@@ -525,7 +527,7 @@ export class RelayHub {
       return;
     }
     clearTimeout(talker.timer);
-    talker.timer = this.watchdog(channelId);
+    talker.timer = this.watchdog(channelId, device.id);
     this.broadcastChannel(
       channelId,
       {
@@ -692,8 +694,8 @@ export class RelayHub {
     if (conn.authTimer) {
       clearTimeout(conn.authTimer);
     }
-    if (conn.transmit) {
-      this.endTalker(conn.transmit.channelId, 'offline');
+    if (conn.transmit && conn.device) {
+      this.endTalker(conn.transmit.channelId, conn.device.id, 'offline');
     }
     this.conns.delete(conn.socket);
     const device = conn.device;

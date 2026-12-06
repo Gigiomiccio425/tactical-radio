@@ -239,7 +239,7 @@ describe('relay tattico', () => {
     expect(duplicate.status).toBe(409);
   });
 
-  it('gestisce PTT half-duplex, audio cifrato e interruzione prioritaria', async () => {
+  it('accetta canali aperti, PTT simultaneo e audio da più operatori', async () => {
     const alfa = await connectDevice('ALFA-PTT');
     const bravo = await connectDevice('BRAVO-PTT');
     const charlie = await connectDevice('CHARLIE-PTT', 'commander');
@@ -257,33 +257,51 @@ describe('relay tattico', () => {
     expect(bravoStart.talker.callsign).toBe('ALFA-PTT');
     await charlie.client.next('ptt_start');
 
+    // Secondo operatore sullo stesso canale: niente più "canale occupato".
     bravo.client.send({ type: 'ptt_start', channelId: 'alpha' });
-    const denied = await bravo.client.next('ptt_denied');
-    expect(denied.reason).toBe('busy');
+    const bravoAck = await bravo.client.next('ptt_start');
+    expect(bravoAck.talker.callsign).toBe('BRAVO-PTT');
+    const alfaSeesBravo = await alfa.client.next('ptt_start');
+    expect(alfaSeesBravo.talker.callsign).toBe('BRAVO-PTT');
+    await charlie.client.next('ptt_start');
 
-    const envelope = {
+    // Canale aperto: envelope in chiaro accettato dal relay.
+    const plainEnvelope = {
+      nonce: 'plain',
+      ciphertext: Buffer.from('frame-pcm-aperto').toString('base64'),
+    };
+    const encryptedEnvelope = {
       nonce: '0123456789abcdef',
       ciphertext: Buffer.from('frame-pcm-cifrato').toString('base64'),
     };
-    alfa.client.send({ type: 'audio', channelId: 'alpha', seq: 1, envelope });
-    const audio = await bravo.client.next('audio');
-    expect(audio.envelope).toEqual(envelope);
+    alfa.client.send({ type: 'audio', channelId: 'alpha', seq: 1, envelope: plainEnvelope });
+    const alfaAudio = await bravo.client.next('audio');
+    expect(alfaAudio.envelope).toEqual(plainEnvelope);
 
+    bravo.client.send({ type: 'audio', channelId: 'alpha', seq: 1, envelope: encryptedEnvelope });
+    const bravoAudio = await alfa.client.next('audio');
+    expect(bravoAudio.envelope).toEqual(encryptedEnvelope);
+
+    // La priorità comandante non interrompe più gli altri: aggiunge un talker.
     charlie.client.send({ type: 'ptt_start', channelId: 'alpha', priority: true });
     const charlieStart = await charlie.client.next('ptt_start');
     expect(charlieStart.priority).toBe(true);
-    const interrupted = await alfa.client.next('ptt_end');
-    expect(interrupted.reason).toBe('interrupted');
-    await bravo.client.next('ptt_end');
+    const alfaSeesCharlie = await alfa.client.next('ptt_start');
+    expect(alfaSeesCharlie.talker.callsign).toBe('CHARLIE-PTT');
     await bravo.client.next('ptt_start');
 
-    charlie.client.send({ type: 'audio', channelId: 'alpha', seq: 2, envelope });
+    charlie.client.send({ type: 'audio', channelId: 'alpha', seq: 2, envelope: encryptedEnvelope });
     const priorityAudio = await bravo.client.next('audio');
-    expect(priorityAudio.envelope).toEqual(envelope);
+    expect(priorityAudio.envelope).toEqual(encryptedEnvelope);
 
     charlie.client.send({ type: 'ptt_end', channelId: 'alpha' });
     const ended = await bravo.client.next('ptt_end');
     expect(ended.deviceId).toBe(charlie.paired.device.id);
+
+    // Alfa continua a trasmettere: la chiusura di Charlie non lo interrompe.
+    alfa.client.send({ type: 'audio', channelId: 'alpha', seq: 2, envelope: plainEnvelope });
+    const stillOnAir = await bravo.client.next('audio');
+    expect(stillOnAir.envelope).toEqual(plainEnvelope);
   });
 
   it('inoltra messaggi cifrati e SOS con acknowledge e chiusura', async () => {

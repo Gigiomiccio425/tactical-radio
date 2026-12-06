@@ -2,7 +2,10 @@ import { z } from 'zod';
 
 const channelId = z.string().min(1).max(64);
 const envelopeSchema = z.object({
-  nonce: z.string().min(12).max(128),
+  // `nonce = 'plain'` identificA un canale aperto (nessuna cifratura): il
+  // relay inoltra comunque solo un payload opaco. I canali con chiave usano un
+  // nonce da 12+ caratteri.
+  nonce: z.string().min(1).max(128),
   ciphertext: z.string().min(1).max(16000),
 });
 

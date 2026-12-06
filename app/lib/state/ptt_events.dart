@@ -83,8 +83,9 @@ class PttEventOutcome {
 
 /// Applica un `ptt_start` del relay.
 ///
-/// Il canale locale è quello su cui si sta premendo, altrimenti quello attivo:
-/// un talker che parte su un altro canale non deve annullare la pressione.
+/// Il canale è full-duplex: l'avvio di un altro operatore non interrompe la
+/// nostra pressione e non ferma la cattura. Solo gli eventi intestati al nostro
+/// dispositivo confermano (o correggono) la trasmissione locale.
 PttEventOutcome applyPttStart({
   required PttLocalState local,
   required String? myDeviceId,
@@ -93,41 +94,29 @@ PttEventOutcome applyPttStart({
   required String? talkerDeviceId,
 }) {
   final mine = talkerDeviceId != null && talkerDeviceId == myDeviceId;
-  final targetChannelId = local.channelId ?? activeChannelId;
-  final concernsLocal = eventChannelId != null && eventChannelId == targetChannelId;
-
-  if (mine) {
-    // Il relay dice che stiamo trasmettendo: se non corrisponde a una
-    // pressione su questo canale, chiudiamo subito la trasmissione.
-    if (!local.pressed || local.channelId != eventChannelId) {
-      return PttEventOutcome(
-        local: PttLocalState.idle,
-        stopCapture: true,
-        sendEndFor: eventChannelId,
-      );
-    }
-    return PttEventOutcome(
-      local: local.copyWith(transmitting: true, channelId: eventChannelId),
-    );
-  }
-
-  if (!concernsLocal) {
-    // Talker su un altro canale: la stazione locale resta com'è.
+  if (!mine) {
+    // Un talker remoto è solo un flusso audio da mixare, non tocca il PTT.
     return PttEventOutcome(local: local, relevant: false);
   }
 
-  // Un altro dispositivo occupa il nostro canale: la pressione decade.
+  // Il relay dice che stiamo trasmettendo: se non corrisponde a una pressione
+  // su questo canale, chiudiamo subito la trasmissione.
+  if (!local.pressed || local.channelId != eventChannelId) {
+    return PttEventOutcome(
+      local: PttLocalState.idle,
+      stopCapture: true,
+      sendEndFor: eventChannelId,
+    );
+  }
   return PttEventOutcome(
-    local: PttLocalState.idle,
-    stopCapture: local.transmitting,
+    local: local.copyWith(transmitting: true, channelId: eventChannelId),
   );
 }
 
 /// Applica un `ptt_end` del relay.
 ///
-/// Solo la fine della nostra trasmissione o di quella sul canale locale può
-/// azzerare la pressione: la fine di una trasmissione su un altro canale non
-/// deve cancellare la pressione in corso.
+/// Solo la fine della nostra trasmissione azzera la pressione locale: la fine
+/// di un altro operatore non deve chiudere il nostro microfono.
 PttEventOutcome applyPttEnd({
   required PttLocalState local,
   required String? myDeviceId,
@@ -136,15 +125,12 @@ PttEventOutcome applyPttEnd({
   required String? eventDeviceId,
 }) {
   final mine = eventDeviceId != null && eventDeviceId == myDeviceId;
-  final targetChannelId = local.channelId ?? activeChannelId;
-  final concernsLocal = mine || (eventChannelId != null && eventChannelId == targetChannelId);
-
-  if (!concernsLocal) {
+  if (!mine) {
     return PttEventOutcome(local: local, relevant: false);
   }
 
   return PttEventOutcome(
     local: PttLocalState.idle,
-    stopCapture: mine || (eventChannelId == local.channelId && local.transmitting),
+    stopCapture: local.transmitting,
   );
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/channel_colors.dart';
 import '../core/theme.dart';
 import '../models/scanned_payload.dart';
 import '../models/tactical_channel.dart';
@@ -24,7 +25,8 @@ class ChannelsScreen extends StatelessWidget {
       children: [
         TacHeader(
           title: 'Canali',
-          subtitle: '${channels.length} reti · ${controller.members.length} operatori',
+          subtitle:
+              '${channels.length} reti · ${controller.members.length} operatori',
           actions: [
             IconButton(
               onPressed: () => _importKey(context, controller),
@@ -45,8 +47,7 @@ class ChannelsScreen extends StatelessWidget {
               ? EmptyState(
                   icon: Icons.graphic_eq_rounded,
                   title: 'Nessun canale',
-                  message:
-                      'Crea una rete tattica e condividi la chiave con la squadra.',
+                  message: 'Crea una rete tattica e condividi la chiave con la squadra.',
                   action: TacticalButton(
                     label: 'Crea canale',
                     icon: Icons.add_rounded,
@@ -63,7 +64,7 @@ class ChannelsScreen extends StatelessWidget {
                       child: Row(
                         children: [
                           const Icon(
-                            Icons.lock_outline_rounded,
+                            Icons.lock_open_rounded,
                             color: TacColors.primary,
                             size: 20,
                           ),
@@ -73,7 +74,7 @@ class ChannelsScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'CANALI CIFRATI END-TO-END',
+                                  'CANALI APERTI DI SQUADRA',
                                   style: TacType.mono(
                                     size: 9,
                                     weight: FontWeight.w700,
@@ -83,8 +84,11 @@ class ChannelsScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  'Le chiavi restano sui dispositivi. Esportale solo via QR verso operatori fidati.',
-                                  style: TacType.body(size: 11.5, color: TacColors.muted),
+                                  'Chi è connesso al relay può parlare e scrivere senza chiave. La cifratura AES resta opzionale per i canali riservati.',
+                                  style: TacType.body(
+                                    size: 11.5,
+                                    color: TacColors.muted,
+                                  ),
                                 ),
                               ],
                             ),
@@ -109,21 +113,33 @@ class ChannelsScreen extends StatelessWidget {
                         child: _ChannelRow(
                           channel: channel,
                           index: index,
+                          color: controller.channelColor(channel.id),
                           active: channel.id == controller.activeChannelId,
                           hasKey: controller.hasChannelKey(channel.id),
                           memberCount: controller.members
-                              .where((member) => member.channels.contains(channel.id))
+                              .where(
+                                (member) =>
+                                    member.channels.contains(channel.id),
+                              )
                               .length,
                           unread: controller.unreadFor(channel.id),
                           onTap: () => controller.selectChannel(channel.id),
-                          onKey: () => showChannelKeySheet(context, controller, channelId: channel.id),
+                          onKey: () => showChannelKeySheet(
+                            context,
+                            controller,
+                            channelId: channel.id,
+                          ),
                         ),
                       );
                     }),
                     const SizedBox(height: 10),
                     Text(
-                      'Il relay inoltra solo testo cifrato e non conosce le chiavi. Chi perde la chiave deve riceverne una nuova.',
-                      style: TacType.body(size: 10.5, color: TacColors.dim, height: 1.5),
+                      'I canali aperti passano dal relay senza cifratura: chiunque sia connesso può ascoltare e parlare. Attiva una chiave solo per i canali riservati.',
+                      style: TacType.body(
+                        size: 10.5,
+                        color: TacColors.dim,
+                        height: 1.5,
+                      ),
                     ),
                   ],
                 ),
@@ -132,21 +148,31 @@ class ChannelsScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _createChannel(BuildContext context, RadioController controller) async {
+  Future<void> _createChannel(
+    BuildContext context,
+    RadioController controller,
+  ) async {
     final created = await showDialog<bool>(
       context: context,
       builder: (_) => _CreateChannelDialog(controller: controller),
     );
     if (created == true && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Canale creato e chiave generata.')),
+        const SnackBar(
+          content: Text('Canale aperto creato: chi è connesso può parlare.'),
+        ),
       );
     }
   }
 
-  Future<void> _importKey(BuildContext context, RadioController controller) async {
+  Future<void> _importKey(
+    BuildContext context,
+    RadioController controller,
+  ) async {
     final raw = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const QrScannerScreen(title: 'QR CHIAVE')),
+      MaterialPageRoute(
+        builder: (_) => const QrScannerScreen(title: 'QR CHIAVE'),
+      ),
     );
     if (raw == null || !context.mounted) {
       return;
@@ -168,9 +194,8 @@ class ChannelsScreen extends StatelessWidget {
       }
     } on FormatException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
       }
     }
   }
@@ -180,6 +205,7 @@ class _ChannelRow extends StatelessWidget {
   const _ChannelRow({
     required this.channel,
     required this.index,
+    required this.color,
     required this.active,
     required this.hasKey,
     required this.memberCount,
@@ -190,6 +216,7 @@ class _ChannelRow extends StatelessWidget {
 
   final TacticalChannel channel;
   final int index;
+  final Color color;
   final bool active;
   final bool hasKey;
   final int memberCount;
@@ -202,8 +229,8 @@ class _ChannelRow extends StatelessWidget {
     return TacticalCard(
       padding: EdgeInsets.zero,
       onTap: onTap,
-      accent: active ? TacColors.primary : TacColors.lineHot,
-      borderColor: active ? TacColors.primaryDim : TacColors.line,
+      accent: active ? color : color.withValues(alpha: 0.45),
+      borderColor: active ? color.withValues(alpha: 0.7) : TacColors.line,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
         child: Row(
@@ -212,10 +239,10 @@ class _ChannelRow extends StatelessWidget {
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: active
-                    ? TacColors.primary.withValues(alpha: 0.10)
-                    : TacColors.surface2,
-                border: Border.all(color: active ? TacColors.primaryDim : TacColors.line),
+                color: color.withValues(alpha: active ? 0.14 : 0.05),
+                border: Border.all(
+                  color: color.withValues(alpha: active ? 0.8 : 0.35),
+                ),
               ),
               child: Center(
                 child: Text(
@@ -223,7 +250,7 @@ class _ChannelRow extends StatelessWidget {
                   style: TacType.mono(
                     size: 12,
                     weight: FontWeight.w700,
-                    color: active ? TacColors.primary : TacColors.dim,
+                    color: color,
                   ),
                 ),
               ),
@@ -246,8 +273,11 @@ class _ChannelRow extends StatelessWidget {
                       if (active) ...[
                         const SizedBox(width: 7),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                          color: TacColors.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          color: color,
                           child: Text(
                             'ATTIVO',
                             style: TacType.mono(
@@ -261,7 +291,10 @@ class _ChannelRow extends StatelessWidget {
                       if (unread > 0) ...[
                         const SizedBox(width: 6),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
                           color: TacColors.amber,
                           child: Text(
                             '$unread',
@@ -282,6 +315,17 @@ class _ChannelRow extends StatelessWidget {
                         channel.frequency,
                         style: TacType.mono(size: 9, color: TacColors.amber),
                       ),
+                      const SizedBox(width: 8),
+                      Container(width: 6, height: 6, color: color),
+                      const SizedBox(width: 3),
+                      Text(
+                        ChannelPalette.nameAt(index),
+                        style: TacType.mono(
+                          size: 7,
+                          weight: FontWeight.w700,
+                          color: color,
+                        ),
+                      ),
                       const SizedBox(width: 9),
                       Icon(
                         Icons.people_outline_rounded,
@@ -295,17 +339,19 @@ class _ChannelRow extends StatelessWidget {
                       ),
                       const SizedBox(width: 9),
                       Icon(
-                        hasKey ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
+                        hasKey
+                            ? Icons.lock_outline_rounded
+                            : Icons.lock_open_rounded,
                         size: 11,
-                        color: hasKey ? TacColors.primary : TacColors.amber,
+                        color: hasKey ? TacColors.primary : TacColors.muted,
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        hasKey ? 'E2EE' : 'NO KEY',
+                        hasKey ? 'E2EE' : 'APERTO',
                         style: TacType.mono(
                           size: 7.5,
                           weight: FontWeight.w700,
-                          color: hasKey ? TacColors.primary : TacColors.amber,
+                          color: hasKey ? TacColors.primary : TacColors.muted,
                         ),
                       ),
                     ],
@@ -340,7 +386,9 @@ class _CreateChannelDialog extends StatefulWidget {
 
 class _CreateChannelDialogState extends State<_CreateChannelDialog> {
   final TextEditingController _name = TextEditingController();
-  final TextEditingController _frequency = TextEditingController(text: '446.031');
+  final TextEditingController _frequency = TextEditingController(
+    text: '446.031',
+  );
   bool _busy = false;
   String? _error;
 
@@ -392,7 +440,7 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Una nuova rete tattica con chiave E2EE generata sul dispositivo.',
+            'Canale aperto: chi è connesso al relay può subito parlare. Potrai aggiungere una chiave AES in seguito.',
             style: TacType.body(size: 12, color: TacColors.muted),
           ),
           const SizedBox(height: 14),

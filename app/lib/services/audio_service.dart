@@ -8,17 +8,21 @@ import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:record/record.dart' hide IosAudioCategory;
 
+import 'pcm_mixer.dart';
+import 'radio_sfx.dart';
+
 class AudioService {
   static const int sampleRate = 16000;
   static const int frameBytes = 1280; // 40 ms mono PCM16
-  static const int _maxPlaybackFrames = 100;
 
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _siren = AudioPlayer();
   final List<int> _micBuffer = <int>[];
   final List<Uint8List> _playbackQueue = <Uint8List>[];
+  final Map<String, _MixSource> _sources = <String, _MixSource>{};
 
   StreamSubscription<Uint8List>? _micSubscription;
+  Timer? _mixTimer;
   bool _initialized = false;
   bool _capturing = false;
   bool _sirenLoaded = false;
@@ -31,16 +35,19 @@ class AudioService {
     await session.configure(
       AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
-        avAudioSessionCategoryOptions: AVAudioSessionCategoryOptions.allowBluetooth |
+        avAudioSessionCategoryOptions:
+            AVAudioSessionCategoryOptions.allowBluetooth |
             AVAudioSessionCategoryOptions.defaultToSpeaker,
-        avAudioSessionMode: AVAudioSessionMode.voiceChat,
+        // Altoparlante multimediale: il parlato non deve uscire dalla
+        // capsula auricolare del telefono.
+        avAudioSessionMode: AVAudioSessionMode.videoChat,
         androidAudioAttributes: const AndroidAudioAttributes(
-          contentType: AndroidAudioContentType.speech,
+          contentType: AndroidAudioContentType.music,
           flags: AndroidAudioFlags.none,
-          usage: AndroidAudioUsage.voiceCommunication,
+          usage: AndroidAudioUsage.media,
         ),
-        androidAudioFocusGainType: AndroidAudioFocusGainType.gainTransient,
-        androidWillPauseWhenDucked: true,
+        androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
+        androidWillPauseWhenDucked: false,
       ),
     );
     await session.setActive(true);
@@ -86,6 +93,11 @@ class AudioService {
         echoCancel: true,
         noiseSuppress: true,
         streamBufferSize: frameBytes,
+        // Forza l'uscita su altoparlante durante il PTT (Android).
+        androidConfig: AndroidRecordConfig(
+          speakerphone: true,
+          audioSource: AndroidAudioSource.voiceCommunication,
+        ),
       ),
     );
     _micSubscription = stream.listen((chunk) {
@@ -117,18 +129,94 @@ class AudioService {
     }
   }
 
-  void enqueuePlayback(Uint8List pcm) {
+  /// Riproduce un effetto radio (sidetone PTT, roger beep, chirp canale).
+  /// I toni sono brevi e vengono accodati direttamente al motore PCM.
+  Future<void> playSfx(RadioSfx effect) async {
+    if (!_initialized) {
+      return;
+    }
+    final pcm = RadioSfxSynth.build(effect);
     if (pcm.isEmpty) {
       return;
     }
-    _playbackQueue.add(pcm);
-    while (_playbackQueue.length > _maxPlaybackFrames) {
-      _playbackQueue.removeAt(0);
+    try {
+      await FlutterPcmSound.feed(PcmArrayInt16.fromList(pcm16ToSamples(pcm)));
+    } catch (error) {
+      debugPrint('Effetto radio non riprodotto: $error');
+    }
+  }
+
+  /// Accoda l'audio di un operatore. Ogni sorgente ha il proprio buffer: il
+  /// mixer li somma a intervalli di 40 ms, così più persone possono parlare
+  /// contemporaneamente senza che un flusso cancelli l'altro.
+  void enqueuePlayback(Uint8List pcm, {String source = 'remote'}) {
+    if (pcm.isEmpty) {
+      return;
+    }
+    final buffer = _sources.putIfAbsent(source, _MixSource.new);
+    buffer.lastAt = DateTime.now();
+    buffer.frames.add(pcm);
+    while (buffer.frames.length > 8) {
+      buffer.frames.removeAt(0);
+    }
+    _startMixer();
+  }
+
+  void _startMixer() {
+    if (_mixTimer != null) {
+      return;
+    }
+    _mixTimer = Timer.periodic(
+      const Duration(milliseconds: 40),
+      (_) => _mixTick(),
+    );
+  }
+
+  void _mixTick() {
+    if (!_initialized || _sources.isEmpty) {
+      if (_sources.isEmpty) {
+        _mixTimer?.cancel();
+        _mixTimer = null;
+      }
+      return;
+    }
+    final now = DateTime.now();
+    final frames = <Uint8List>[];
+    for (final entry in _sources.entries.toList()) {
+      final buffer = entry.value;
+      final stale =
+          now.difference(buffer.lastAt) > const Duration(milliseconds: 700);
+      if (buffer.frames.isNotEmpty) {
+        frames.add(buffer.frames.removeAt(0));
+      } else if (!stale) {
+        // Mantiene l'allineamento del frame con le altre sorgenti attive.
+        frames.add(Uint8List(frameBytes));
+      } else {
+        _sources.remove(entry.key);
+      }
+    }
+    if (frames.isEmpty) {
+      return;
+    }
+    unawaited(_feedMixed(PcmMixer.mix(frames, frameBytes: frameBytes)));
+  }
+
+  Future<void> _feedMixed(Uint8List pcm) async {
+    if (!_initialized || pcm.isEmpty) {
+      return;
+    }
+    try {
+      await FlutterPcmSound.feed(PcmArrayInt16.fromList(pcm16ToSamples(pcm)));
+    } catch (error) {
+      debugPrint('Mixaggio PCM fallito: $error');
     }
   }
 
   void clearPlayback() {
     _playbackQueue.clear();
+    _sources.clear();
+    _mixTimer?.cancel();
+    _mixTimer = null;
   }
 
   Future<void> startSiren() async {
@@ -155,6 +243,9 @@ class AudioService {
   }
 
   Future<void> dispose() async {
+    _mixTimer?.cancel();
+    _mixTimer = null;
+    _sources.clear();
     await stopCapture();
     await stopSiren();
     await _siren.dispose();
@@ -215,4 +306,9 @@ class AudioService {
       (index) => data.getInt16(index * 2, Endian.little),
     );
   }
+}
+
+class _MixSource {
+  final List<Uint8List> frames = <Uint8List>[];
+  DateTime lastAt = DateTime.now();
 }

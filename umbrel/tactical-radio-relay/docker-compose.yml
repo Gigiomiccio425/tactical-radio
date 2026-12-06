@@ -10,7 +10,7 @@ services:
       APP_PORT: 3000
 
   app:
-    image: ghcr.io/gigiomiccio425/tactical-radio-relay:1.0.0
+    image: ghcr.io/gigiomiccio425/tactical-radio-relay:1.1.0
     container_name: tactical-radio-relay_app_1
     restart: on-failure
     stop_grace_period: 30s

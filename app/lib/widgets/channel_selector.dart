@@ -21,7 +21,10 @@ class ChannelSelector extends StatelessWidget {
 
     return TacticalCard(
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
-      onTap: channels.isEmpty ? null : () => showChannelPicker(context, controller),
+      accent: controller.channelColor(active?.id),
+      onTap: channels.isEmpty
+          ? null
+          : () => showChannelPicker(context, controller),
       child: Row(
         children: [
           _StepButton(
@@ -73,17 +76,19 @@ class ChannelSelector extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Icon(
-                      hasKey ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
+                      hasKey
+                          ? Icons.lock_outline_rounded
+                          : Icons.lock_open_rounded,
                       size: 12,
-                      color: hasKey ? TacColors.primary : TacColors.amber,
+                      color: hasKey ? TacColors.primary : TacColors.muted,
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      hasKey ? 'E2EE' : 'CHIAVE!',
+                      hasKey ? 'E2EE' : 'APERTO',
                       style: TacType.mono(
                         size: 7.5,
                         weight: FontWeight.w700,
-                        color: hasKey ? TacColors.primary : TacColors.amber,
+                        color: hasKey ? TacColors.primary : TacColors.muted,
                         letterSpacing: 0.8,
                       ),
                     ),
@@ -108,7 +113,9 @@ class ChannelSelector extends StatelessWidget {
       return;
     }
     final current = controller.activeChannelId;
-    final index = current == null ? 0 : channels.indexWhere((channel) => channel.id == current);
+    final index = current == null
+        ? 0
+        : channels.indexWhere((channel) => channel.id == current);
     final next = ((index < 0 ? 0 : index) + delta) % channels.length;
     controller.selectChannel(channels[next].id);
   }
@@ -138,7 +145,10 @@ class _StepButton extends StatelessWidget {
   }
 }
 
-Future<void> showChannelPicker(BuildContext context, RadioController controller) {
+Future<void> showChannelPicker(
+  BuildContext context,
+  RadioController controller,
+) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -169,7 +179,10 @@ class _ChannelPickerSheet extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
                   child: Row(
                     children: [
-                      Text('CANALI', style: TacType.display(size: 24, letterSpacing: 2)),
+                      Text(
+                        'CANALI',
+                        style: TacType.display(size: 24, letterSpacing: 2),
+                      ),
                       const Spacer(),
                       Text(
                         '${channels.length} DISPONIBILI',
@@ -191,6 +204,7 @@ class _ChannelPickerSheet extends StatelessWidget {
                       final hasKey = controller.hasChannelKey(channel.id);
                       return _ChannelTile(
                         channel: channel,
+                        color: controller.channelColor(channel.id),
                         active: active,
                         hasKey: hasKey,
                         unread: controller.unreadFor(channel.id),
@@ -214,6 +228,7 @@ class _ChannelPickerSheet extends StatelessWidget {
 class _ChannelTile extends StatelessWidget {
   const _ChannelTile({
     required this.channel,
+    required this.color,
     required this.active,
     required this.hasKey,
     required this.unread,
@@ -221,6 +236,7 @@ class _ChannelTile extends StatelessWidget {
   });
 
   final TacticalChannel channel;
+  final Color color;
   final bool active;
   final bool hasKey;
   final int unread;
@@ -234,9 +250,9 @@ class _ChannelTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         decoration: BoxDecoration(
-          color: active ? TacColors.primary.withValues(alpha: 0.055) : TacColors.surface2,
+          color: color.withValues(alpha: active ? 0.08 : 0.02),
           border: Border.all(
-            color: active ? TacColors.primaryDim : TacColors.line,
+            color: active ? color.withValues(alpha: 0.7) : TacColors.line,
           ),
         ),
         child: Row(
@@ -244,14 +260,17 @@ class _ChannelTile extends StatelessWidget {
             Container(
               width: 3,
               height: 34,
-              color: active ? TacColors.primary : TacColors.line,
+              color: color.withValues(alpha: active ? 1 : 0.5),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(channel.name, style: TacType.display(size: 19, letterSpacing: 1)),
+                  Text(
+                    channel.name,
+                    style: TacType.display(size: 19, letterSpacing: 1),
+                  ),
                   const SizedBox(height: 2),
                   Text(
                     channel.frequency,
@@ -277,11 +296,11 @@ class _ChannelTile extends StatelessWidget {
             Icon(
               hasKey ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
               size: 15,
-              color: hasKey ? TacColors.primary : TacColors.amber,
+              color: hasKey ? TacColors.primary : TacColors.muted,
             ),
             if (active) ...[
               const SizedBox(width: 8),
-              const Icon(Icons.check_rounded, size: 17, color: TacColors.primary),
+              Icon(Icons.check_rounded, size: 17, color: color),
             ],
           ],
         ),

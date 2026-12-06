@@ -2,16 +2,16 @@
 
 Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Docker sul tuo Umbrel (o a qualsiasi host Docker) e offre canali, push-to-talk, messaggi cifrati, posizione live, mappa e SOS. Nessun servizio cloud proprietario: il relay è tuo, le chiavi dei canali restano sui telefoni.
 
-> **Stato**: MVP completo + funzioni tattiche (SOS, mappa, E2EE, priorità, registrazioni, messaggi rapidi). Il relay è verificato con build e test automatici; l'app è verificata con `flutter analyze` e 44 test client. Le build native Android/iOS e le notifiche push reali richiedono SDK, firma e file Firebase che non sono inclusi in questo repository.
+> **Stato**: MVP completo + funzioni tattiche (SOS, mappa, E2EE, priorità, registrazioni, messaggi rapidi). Il relay è verificato con build e test automatici; l'app è verificata con `flutter analyze` e 54 test client. Le build native Android/iOS e le notifiche push reali richiedono SDK, firma e file Firebase che non sono inclusi in questo repository.
 
 ## Funzioni
 
-- **PTT reale** con PCM16 mono 16 kHz, frame da 40 ms, un solo talker per canale.
-- **Canali** con frequenza simulata, unread, conteggio operatori e chiavi per canale.
-- **E2EE**: AES-256-GCM lato dispositivo; il relay vede solo `nonce` + `ciphertext`.
+- **PTT reale** con PCM16 mono 16 kHz, frame da 40 ms e più operatori in trasmissione contemporanea, miscelati sul dispositivo.
+- **Canali aperti** senza chiave: chi è connesso al relay può parlare e scrivere. Il roster mostra solo gli operatori online.
+- **E2EE opzionale**: AES-256-GCM lato dispositivo per i canali con chiave; il relay vede solo `nonce` + `ciphertext`.
 - **Priorità/interrupt**: il comandante può interrompere un canale occupato.
 - **SOS** con sirena, posizione live, acknowledge, risoluzione e SMS one-tap a un contatto configurato.
-- **Mappa operativa** con marker della squadra, distanza/rotta, tile CARTO scure e cache su disco.
+- **Mappa operativa** con marker della squadra, distanza/rotta, stili DARK/SATELLITE/TOPO e cache su disco.
 - **Presenza e status code** (`10-8`, `10-6`, `10-7`, `CODE-3`, `CODE-4`).
 - **Chat cifrata** con risposte rapide e messaggi non decifrabili segnalati.
 - **Registrazioni locali** WAV di TX/RX, con riproduzione e cancellazione.
@@ -82,8 +82,8 @@ Il primo avvio crea `data/meta.json`. Se non imposti `ADMIN_TOKEN`, il token amm
 2. Scansiona il QR dall'app, oppure inserisci a mano indirizzo del relay e codice di 8 caratteri.
 3. Ripeti per ogni telefono. Ogni pairing crea un dispositivo distinto; il nominativo deve essere unico.
 4. Crea o scegli un canale. Il canale seed è `ALPHA` (`446.031`).
-5. Genera la chiave del canale nell'app (Canali → icona chiave → Genera) e condividila via QR con i membri fidati.
-6. Senza chiave puoi ricevere presenza e messaggi cifrati, ma non decifrarli: l'app lo segnala.
+5. Il canale è subito aperto: chi è connesso può parlare e scrivere. Per un canale riservato genera una chiave (Canali → icona chiave → Genera) e condividila via QR con i membri fidati.
+6. Un canale con chiave resta cifrato AES-256-GCM; senza chiave resta aperto e chiunque sia connesso al relay può ascoltare e trasmettere.
 
 Il QR di pairing contiene `baseUrl`; se la console viene aperta da `localhost`, il QR punterà a `localhost` e non funzionerà dal telefono. Imposta `PUBLIC_BASE_URL` all'indirizzo LAN/Tailscale corretto e rigenera il pairing.
 
@@ -105,11 +105,11 @@ L'app abilita il traffico HTTP in chiaro solo per il self-hosting locale. In pro
 
 ## Umbrel
 
-La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.0.0` e `sha-…`.
+La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.1.0` e `sha-…`.
 
 ```bash
-docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.0.0 ./server
-docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.0.0
+docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.1.0 ./server
+docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.1.0
 ```
 
 Poi:

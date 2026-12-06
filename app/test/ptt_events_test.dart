@@ -52,7 +52,7 @@ void main() {
       expect(outcome.stopCapture, isFalse);
     });
 
-    test('un talker remoto sul canale attivo interrompe la mia pressione', () {
+    test('un talker remoto sul canale attivo non interrompe la mia pressione', () {
       final outcome = applyPttStart(
         local: const PttLocalState(pressed: true, channelId: 'alpha'),
         myDeviceId: _me,
@@ -61,12 +61,12 @@ void main() {
         talkerDeviceId: _other,
       );
 
-      expect(outcome.relevant, isTrue);
-      expect(outcome.local, PttLocalState.idle);
+      expect(outcome.relevant, isFalse);
+      expect(outcome.local.pressed, isTrue);
       expect(outcome.stopCapture, isFalse);
     });
 
-    test('un talker remoto sul canale attivo ferma la cattura in corso', () {
+    test('un talker remoto sul canale attivo non ferma la cattura in corso', () {
       final outcome = applyPttStart(
         local: const PttLocalState(pressed: true, transmitting: true, channelId: 'alpha'),
         myDeviceId: _me,
@@ -75,8 +75,9 @@ void main() {
         talkerDeviceId: _other,
       );
 
-      expect(outcome.local, PttLocalState.idle);
-      expect(outcome.stopCapture, isTrue);
+      expect(outcome.relevant, isFalse);
+      expect(outcome.local.transmitting, isTrue);
+      expect(outcome.stopCapture, isFalse);
     });
   });
 
@@ -124,7 +125,7 @@ void main() {
       expect(outcome.stopCapture, isTrue);
     });
 
-    test('la fine del talker sul canale attivo azzera la pressione', () {
+    test('la fine di un talker remoto non azzera la mia pressione', () {
       final outcome = applyPttEnd(
         local: const PttLocalState(pressed: true, channelId: 'alpha'),
         myDeviceId: _me,
@@ -133,8 +134,8 @@ void main() {
         eventDeviceId: _other,
       );
 
-      expect(outcome.relevant, isTrue);
-      expect(outcome.local, PttLocalState.idle);
+      expect(outcome.relevant, isFalse);
+      expect(outcome.local.pressed, isTrue);
       expect(outcome.stopCapture, isFalse);
     });
 

@@ -42,7 +42,9 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
     final channel = widget.controller.channels
         .where((candidate) => candidate.id == channelId)
         .firstOrNull;
-    final key = channelId == null ? null : widget.controller.channelKey(channelId);
+    final key = channelId == null
+        ? null
+        : widget.controller.channelKey(channelId);
     final payload = channelId == null
         ? null
         : widget.controller.buildChannelInvitePayload(channelId: channelId);
@@ -59,7 +61,11 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.key_rounded, color: TacColors.amber, size: 20),
+                    const Icon(
+                      Icons.key_rounded,
+                      color: TacColors.amber,
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Text(
                       'CHIAVE CANALE',
@@ -75,8 +81,8 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                 const SizedBox(height: 10),
                 Text(
                   key == null
-                      ? 'Questo canale non ha ancora una chiave su questo dispositivo. Generane una e condividila via QR con la squadra: il relay non la vedrà mai.'
-                      : 'Distribuisci questa chiave solo ai membri fidati. Chi la possiede può decifrare audio e messaggi del canale.',
+                      ? 'Canale aperto: chi è connesso al relay può già parlare e scrivere senza chiave. La cifratura AES è opzionale: genera una chiave solo se vuoi un canale privato.'
+                      : 'Canale cifrato: distribuisci questa chiave solo ai membri fidati. Chi la possiede può decifrare audio e messaggi; il relay non la vede mai.',
                   style: TacType.body(size: 12.5, color: TacColors.muted),
                 ),
                 const SizedBox(height: 16),
@@ -90,7 +96,9 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                         ? null
                         : () async {
                             setState(() => _busy = true);
-                            await widget.controller.generateChannelKey(channelId);
+                            await widget.controller.generateChannelKey(
+                              channelId,
+                            );
                             if (mounted) {
                               setState(() => _busy = false);
                             }
@@ -138,7 +146,9 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                             await Clipboard.setData(ClipboardData(text: key));
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Chiave copiata.')),
+                                const SnackBar(
+                                  content: Text('Chiave copiata.'),
+                                ),
                               );
                             }
                           },
@@ -156,17 +166,21 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                                   final confirmed = await showDialog<bool>(
                                     context: context,
                                     builder: (context) => AlertDialog(
-                                      title: const Text('Rigenerare la chiave?'),
+                                      title: const Text(
+                                        'Rigenerare la chiave?',
+                                      ),
                                       content: const Text(
                                         'I membri che usano la chiave attuale non potranno più decifrare i nuovi messaggi finché non condividi la nuova chiave.',
                                       ),
                                       actions: [
                                         TextButton(
-                                          onPressed: () => Navigator.pop(context, false),
+                                          onPressed: () =>
+                                              Navigator.pop(context, false),
                                           child: const Text('Annulla'),
                                         ),
                                         TextButton(
-                                          onPressed: () => Navigator.pop(context, true),
+                                          onPressed: () =>
+                                              Navigator.pop(context, true),
                                           child: const Text('Rigenera'),
                                         ),
                                       ],
@@ -176,7 +190,9 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                                     return;
                                   }
                                   setState(() => _busy = true);
-                                  await widget.controller.generateChannelKey(channelId);
+                                  await widget.controller.generateChannelKey(
+                                    channelId,
+                                  );
                                   if (mounted) {
                                     setState(() => _busy = false);
                                   }
@@ -188,7 +204,11 @@ class _ChannelKeySheetState extends State<_ChannelKeySheet> {
                   const SizedBox(height: 14),
                   Text(
                     'La chiave è salvata nel portachiavi sicuro del dispositivo. Per importarne una su un altro telefono scansiona il QR da Canali → Importa.',
-                    style: TacType.body(size: 11, color: TacColors.dim, height: 1.5),
+                    style: TacType.body(
+                      size: 11,
+                      color: TacColors.dim,
+                      height: 1.5,
+                    ),
                   ),
                 ],
                 const SizedBox(height: 10),

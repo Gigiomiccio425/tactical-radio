@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../core/channel_colors.dart';
 import '../core/format.dart';
 import '../models/app_settings.dart';
 import '../models/member.dart';
@@ -30,19 +31,20 @@ import '../services/crypto_service.dart';
 import '../services/location_service.dart';
 import '../services/push_service.dart';
 import '../services/recording_service.dart';
+import '../services/radio_sfx.dart';
 import '../services/relay_service.dart';
 import '../services/storage_service.dart';
 import 'ptt_events.dart';
 
 class RadioController extends ChangeNotifier {
   RadioController({required bool firebaseReady})
-      : _firebaseReady = firebaseReady,
-        _push = PushService(available: firebaseReady) {
+    : _firebaseReady = firebaseReady,
+      _push = PushService(available: firebaseReady) {
     _relayEventsSub = _relay.events.listen(_handleEvent);
     _relayStatesSub = _relay.states.listen(_handleRelayState);
     _levelTimer = Timer.periodic(const Duration(milliseconds: 120), (_) {
       final current = level.value;
-      if (_transmitting || _talkerDeviceId != null) {
+      if (_transmitting || isBusy) {
         return;
       }
       if (current < 0.006) {
@@ -83,7 +85,8 @@ class RadioController extends ChangeNotifier {
 
   List<TacticalChannel> _channels = <TacticalChannel>[];
   final Map<String, Member> _members = <String, Member>{};
-  final Map<String, List<ChatMessage>> _messagesByChannel = <String, List<ChatMessage>>{};
+  final Map<String, List<ChatMessage>> _messagesByChannel =
+      <String, List<ChatMessage>>{};
   final Map<String, ChannelCipher> _ciphers = <String, ChannelCipher>{};
   final Map<String, int> _unread = <String, int>{};
   final Set<String> _joined = <String>{};
@@ -98,10 +101,10 @@ class RadioController extends ChangeNotifier {
   bool _transmitting = false;
   bool _pttPriorityRequested = false;
   String? _pendingChannel;
-  String? _talkerDeviceId;
-  String? _talkerCallsign;
-  String? _talkerChannelId;
-  bool _talkerPriority = false;
+
+  /// Talker remoti per canale (PTT full-duplex: possono essere più di uno).
+  final Map<String, Map<String, _TalkerInfo>> _talkers =
+      <String, Map<String, _TalkerInfo>>{};
   int _audioSeq = 0;
   Future<void> _txChain = Future<void>.value();
   Future<void> _audioChain = Future<void>.value();
@@ -113,6 +116,8 @@ class RadioController extends ChangeNotifier {
   bool _sirenMuted = false;
   bool _recordingEnabled = false;
   List<RecordingEntry> _recordings = <RecordingEntry>[];
+  String? _openChannelId;
+  String? _lastChatChannelId;
 
   // ---------------------------------------------------------------------------
   // Read-only state
@@ -135,8 +140,16 @@ class RadioController extends ChangeNotifier {
   String get callsign => _session?.device.callsign ?? '—';
   String? get myId => _session?.device.id;
 
-  List<TacticalChannel> get channels => List<TacticalChannel>.unmodifiable(_channels);
-  List<Member> get members => _members.values.toList(growable: false);
+  List<TacticalChannel> get channels =>
+      List<TacticalChannel>.unmodifiable(_channels);
+
+  /// Solo gli operatori online: la mappa, il roster e la squadra mostrano chi
+  /// è effettivamente connesso al relay in questo momento.
+  List<Member> get members =>
+      _members.values.where((member) => member.online).toList(growable: false);
+
+  /// Tutti gli operatori noti, anche offline (per nomi e storico SOS).
+  List<Member> get allMembers => _members.values.toList(growable: false);
   Map<String, int> get unread => Map<String, int>.unmodifiable(_unread);
   int unreadFor(String channelId) => _unread[channelId] ?? 0;
 
@@ -149,14 +162,17 @@ class RadioController extends ChangeNotifier {
   }
 
   String? get activeChannelId => _activeChannelId;
-  List<ChatMessage> get activeMessages =>
-      List<ChatMessage>.unmodifiable(_messagesByChannel[_activeChannelId] ?? const []);
+  List<ChatMessage> get activeMessages => List<ChatMessage>.unmodifiable(
+    _messagesByChannel[_activeChannelId] ?? const [],
+  );
   List<Member> get activeMembers {
     final id = _activeChannelId;
     if (id == null) {
       return const [];
     }
-    final list = _members.values.where((member) => member.channels.contains(id)).toList();
+    final list = _members.values
+        .where((member) => member.online && member.channels.contains(id))
+        .toList();
     list.sort((a, b) {
       if (a.deviceId == myId) return -1;
       if (b.deviceId == myId) return 1;
@@ -174,35 +190,94 @@ class RadioController extends ChangeNotifier {
   TacticalStatus get myStatus => me?.status ?? TacticalStatus.inService;
   bool get pttPressed => _pttPressed;
   bool get isTransmitting => _transmitting;
-  bool get isBusy => _busyTalker;
-  String? get talkerCallsign => _talkerCallsign;
-  bool get talkerPriority => _talkerPriority;
+
+  /// In ricezione: uno o più operatori stanno parlando sul canale attivo.
+  /// Il PTT locale resta comunque utilizzabile (full-duplex).
+  bool get isBusy => _talkersOn(_activeChannelId).isNotEmpty;
+  String? get talkerCallsign => _talkerLabel(_activeChannelId);
+  bool get talkerPriority =>
+      _talkersOn(_activeChannelId).values.any((talker) => talker.priority);
   bool get pttPriorityRequested => _pttPriorityRequested;
 
-  /// Il canale è occupato solo se il talker è su quello attivo: una
-  /// trasmissione su un altro canale non deve bloccare la nostra pressione.
-  bool get _busyTalker {
-    final talker = _talkerDeviceId;
-    final channelId = _activeChannelId;
-    return talker != null &&
-        talker != myId &&
-        channelId != null &&
-        _talkerChannelId == channelId;
+  Map<String, _TalkerInfo> _talkersOn(String? channelId) {
+    if (channelId == null) {
+      return const <String, _TalkerInfo>{};
+    }
+    return _talkers[channelId] ?? const <String, _TalkerInfo>{};
   }
 
+  String? _talkerLabel(String? channelId) {
+    final talkers = _talkersOn(channelId);
+    if (talkers.isEmpty) {
+      return null;
+    }
+    return talkers.values.map((talker) => talker.callsign).join(', ');
+  }
+
+  /// Nominativi di chi sta trasmettendo su un canale (esclusi noi stessi).
+  List<String> talkersOn(String channelId) =>
+      _talkersOn(channelId).values.map((talker) => talker.callsign).toList();
+
   PttLocalState get _localPtt => PttLocalState(
-        pressed: _pttPressed,
-        transmitting: _transmitting,
-        channelId: _pendingChannel,
-        priority: _pttPriorityRequested,
-      );
+    pressed: _pttPressed,
+    transmitting: _transmitting,
+    channelId: _pendingChannel,
+    priority: _pttPriorityRequested,
+  );
   SosEvent? get activeSos => _activeSos;
   bool get sirenMuted => _sirenMuted;
   bool get recordingEnabled => _recordingEnabled;
   bool get locationSharing => _settings.shareLocation;
+  bool get radioSfxEnabled => _settings.radioSfx;
+  String get mapStyle => _settings.mapStyle;
+
+  /// Canale tenuto aperto: resta in ascolto anche mentre si opera su un altro
+  /// canale o si è su un'altra schermata dell'app.
+  String? get openChannelId => _openChannelId;
+  TacticalChannel? get openChannel =>
+      _channels.firstWhereOrNull((channel) => channel.id == _openChannelId);
+  bool get channelOpen => _openChannelId != null;
+  bool isChannelOpen(String channelId) => _openChannelId == channelId;
+
+  /// Nominativo in ricezione sul canale aperto quando non è quello attivo.
+  String? get monitorTalkerCallsign =>
+      _openChannelId == _activeChannelId ? null : _talkerLabel(_openChannelId);
+
+  /// Canale usato dal pulsante posizione: l'ultima chat in cui si è scritto.
+  String? get lastChatChannelId => _lastChatChannelId;
+
+  int channelIndex(String channelId) =>
+      _channels.indexWhere((channel) => channel.id == channelId);
+
+  Color channelColor(String? channelId) {
+    if (channelId == null) {
+      return ChannelPalette.fallbackFor('---');
+    }
+    final index = channelIndex(channelId);
+    return index < 0
+        ? ChannelPalette.fallbackFor(channelId)
+        : ChannelPalette.at(index);
+  }
+
+  /// Colore del team dell'operatore: il canale attivo/aperto se condiviso,
+  /// altrimenti il primo canale in comune.
+  Color colorForMember(Member member) {
+    final candidates = <String?>[_activeChannelId, _openChannelId];
+    for (final candidate in candidates) {
+      if (candidate != null && member.channels.contains(candidate)) {
+        return channelColor(candidate);
+      }
+    }
+    if (member.channels.isNotEmpty) {
+      return channelColor(member.channels.first);
+    }
+    return ChannelPalette.fallbackFor(member.deviceId);
+  }
+
   LatLng? get ownLocation => _ownLocation;
   DateTime? get ownLocationAt => _ownLocationAt;
-  List<RecordingEntry> get recordings => List<RecordingEntry>.unmodifiable(_recordings);
+  List<RecordingEntry> get recordings =>
+      List<RecordingEntry>.unmodifiable(_recordings);
 
   bool hasChannelKey(String channelId) => _ciphers.containsKey(channelId);
   String? channelKey(String channelId) => _ciphers[channelId]?.keyBase64;
@@ -217,6 +292,8 @@ class RadioController extends ChangeNotifier {
     try {
       _settings = await _storage.loadSettings();
       _recordingEnabled = _settings.recordingEnabled;
+      _openChannelId = _settings.openChannelId;
+      _lastChatChannelId = _settings.lastChatChannelId;
       _session = await _storage.loadSession();
       if (_session != null) {
         _api = ApiClient(
@@ -306,10 +383,9 @@ class RadioController extends ChangeNotifier {
     _recordings = <RecordingEntry>[];
     _ownLocation = null;
     _ownLocationAt = null;
-    _talkerDeviceId = null;
-    _talkerCallsign = null;
-    _talkerChannelId = null;
-    _talkerPriority = false;
+    _talkers.clear();
+    _openChannelId = null;
+    _lastChatChannelId = null;
     _pttPressed = false;
     _transmitting = false;
     _pendingChannel = null;
@@ -356,10 +432,7 @@ class RadioController extends ChangeNotifier {
     if (state == RelayConnectionState.disconnected ||
         state == RelayConnectionState.reconnecting) {
       _authenticated = false;
-      _talkerDeviceId = null;
-      _talkerCallsign = null;
-      _talkerChannelId = null;
-      _talkerPriority = false;
+      _talkers.clear();
       _audio.clearPlayback();
       if (_transmitting || _pttPressed) {
         unawaited(_stopLocalTransmit(notify: false));
@@ -456,9 +529,9 @@ class RadioController extends ChangeNotifier {
         (message['members'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map((json) {
-          final member = Member.fromJson(json);
-          return MapEntry(member.deviceId, member);
-        }),
+              final member = Member.fromJson(json);
+              return MapEntry(member.deviceId, member);
+            }),
       );
     final deviceChannels = _session!.device.channels;
     _joined
@@ -475,6 +548,7 @@ class RadioController extends ChangeNotifier {
   }
 
   Future<void> _postAuth() async {
+    _sfx(RadioSfx.powerOn);
     if (Platform.isAndroid) {
       try {
         await Permission.notification.request();
@@ -491,6 +565,13 @@ class RadioController extends ChangeNotifier {
     if (_session == null || _disposed) {
       return;
     }
+    final openId = _openChannelId;
+    if (openId != null &&
+        _channels.any((channel) => channel.id == openId) &&
+        isConnected) {
+      _relay.send({'type': 'join_channel', 'channelId': openId});
+      _joined.add(openId);
+    }
     if (_settings.shareLocation) {
       unawaited(_startLocation());
     }
@@ -501,7 +582,9 @@ class RadioController extends ChangeNotifier {
     final channelJson = message['channel'];
     if (channelJson is Map<String, dynamic>) {
       final channel = TacticalChannel.fromJson(channelJson);
-      final index = _channels.indexWhere((candidate) => candidate.id == channel.id);
+      final index = _channels.indexWhere(
+        (candidate) => candidate.id == channel.id,
+      );
       if (index >= 0) {
         _channels[index] = channel;
       } else {
@@ -519,13 +602,17 @@ class RadioController extends ChangeNotifier {
           .whereType<Map<String, dynamic>>()
           .map(StoredMessage.fromJson)
           .toList();
-      _messageChain = _messageChain.then((_) => _replaceHistory(channelId, stored));
+      _messageChain = _messageChain.then(
+        (_) => _replaceHistory(channelId, stored),
+      );
     }
     _notify();
   }
 
   void _applyMembers(dynamic raw) {
-    for (final json in (raw as List<dynamic>? ?? const []).whereType<Map<String, dynamic>>()) {
+    for (final json
+        in (raw as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()) {
       final member = Member.fromJson(json);
       _members[member.deviceId] = member;
     }
@@ -553,7 +640,8 @@ class RadioController extends ChangeNotifier {
       return;
     }
     final point = LatLng(lat, lng);
-    final at = DateTime.tryParse((message['at'] ?? '').toString()) ?? DateTime.now();
+    final at =
+        DateTime.tryParse((message['at'] ?? '').toString()) ?? DateTime.now();
     _members[deviceId] = existing.copyWith(
       location: point,
       lastSeenAt: at,
@@ -585,28 +673,49 @@ class RadioController extends ChangeNotifier {
   void _handlePttStart(Map<String, dynamic> message) {
     final channelId = message['channelId']?.toString();
     final talker = message['talker'];
-    final talkerMap = talker is Map<String, dynamic> ? talker : const <String, dynamic>{};
+    final talkerMap = talker is Map<String, dynamic>
+        ? talker
+        : const <String, dynamic>{};
     final talkerDeviceId = talkerMap['deviceId']?.toString();
-    final outcome = applyPttStart(
-      local: _localPtt,
-      myDeviceId: myId,
-      activeChannelId: _activeChannelId,
-      eventChannelId: channelId,
-      talkerDeviceId: talkerDeviceId,
-    );
-    if (!outcome.relevant) {
-      // Trasmissione su un altro canale: la stazione locale non cambia.
+    if (channelId == null || talkerDeviceId == null) {
       return;
     }
-    _talkerDeviceId = talkerDeviceId;
-    _talkerCallsign = talkerMap['callsign']?.toString();
-    _talkerChannelId = channelId;
-    _talkerPriority = message['priority'] == true;
-    _applyPttOutcome(outcome);
-    if (_transmitting) {
-      unawaited(_startCapture());
-      unawaited(WakelockPlus.enable());
-      unawaited(HapticFeedback.mediumImpact());
+
+    if (talkerDeviceId == myId) {
+      // Conferma del relay alla nostra pressione: solo questa tocca il PTT
+      // locale, gli altri talker sono flussi audio indipendenti.
+      final outcome = applyPttStart(
+        local: _localPtt,
+        myDeviceId: myId,
+        activeChannelId: _activeChannelId,
+        eventChannelId: channelId,
+        talkerDeviceId: talkerDeviceId,
+      );
+      if (!outcome.relevant) {
+        return;
+      }
+      _applyPttOutcome(outcome);
+      if (_transmitting) {
+        unawaited(_startCapture());
+        unawaited(WakelockPlus.enable());
+        unawaited(HapticFeedback.mediumImpact());
+      }
+      _notify();
+      return;
+    }
+
+    final channelTalkers = _talkers.putIfAbsent(
+      channelId,
+      () => <String, _TalkerInfo>{},
+    );
+    final isNew = !channelTalkers.containsKey(talkerDeviceId);
+    channelTalkers[talkerDeviceId] = _TalkerInfo(
+      callsign: talkerMap['callsign']?.toString() ?? 'SCONOSCIUTO',
+      priority: message['priority'] == true,
+    );
+    if (isNew &&
+        (channelId == _activeChannelId || channelId == _openChannelId)) {
+      _sfx(RadioSfx.rxStart);
     }
     _notify();
   }
@@ -635,6 +744,17 @@ class RadioController extends ChangeNotifier {
   void _handlePttEnd(Map<String, dynamic> message) {
     final channelId = message['channelId']?.toString();
     final deviceId = message['deviceId']?.toString();
+    if (channelId != null && deviceId != null) {
+      final channelTalkers = _talkers[channelId];
+      channelTalkers?.remove(deviceId);
+      if (channelTalkers != null && channelTalkers.isEmpty) {
+        _talkers.remove(channelId);
+      }
+    }
+    if (deviceId != null && deviceId != myId) {
+      _notify();
+      return;
+    }
     final outcome = applyPttEnd(
       local: _localPtt,
       myDeviceId: myId,
@@ -643,13 +763,9 @@ class RadioController extends ChangeNotifier {
       eventDeviceId: deviceId,
     );
     if (!outcome.relevant) {
-      // Fine trasmissione su un altro canale: pressione e talker restano.
+      // Fine di un altro operatore: la nostra pressione resta attiva.
       return;
     }
-    _talkerDeviceId = null;
-    _talkerCallsign = null;
-    _talkerChannelId = null;
-    _talkerPriority = false;
     _applyPttOutcome(outcome);
     _notify();
   }
@@ -674,14 +790,27 @@ class RadioController extends ChangeNotifier {
   }
 
   void _handlePttDenied(Map<String, dynamic> message) {
+    // Compatibilità con relay precedenti che negavano il PTT a canale
+    // occupato. I relay nuovi accettano più talker contemporanei.
     final talker = message['talker'];
-    final talkerMap = talker is Map<String, dynamic> ? talker : const <String, dynamic>{};
-    _talkerDeviceId = talkerMap['deviceId']?.toString();
-    _talkerCallsign = talkerMap['callsign']?.toString();
-    _talkerChannelId = message['channelId']?.toString();
+    final talkerMap = talker is Map<String, dynamic>
+        ? talker
+        : const <String, dynamic>{};
+    final channelId = message['channelId']?.toString();
+    final talkerDeviceId = talkerMap['deviceId']?.toString();
+    final callsign = talkerMap['callsign']?.toString();
+    if (channelId != null && talkerDeviceId != null && callsign != null) {
+      _talkers.putIfAbsent(
+        channelId,
+        () => <String, _TalkerInfo>{},
+      )[talkerDeviceId] = _TalkerInfo(
+        callsign: callsign,
+      );
+    }
+    _sfx(RadioSfx.error);
     unawaited(_stopLocalTransmit(notify: false));
     _setNotice(
-      'Canale occupato${_talkerCallsign != null ? ' da ${_talkerCallsign!}' : ''}. Attendi il fine trasmissione.',
+      'Canale occupato${callsign != null ? ' da $callsign' : ''}. Attendi il fine trasmissione.',
     );
   }
 
@@ -705,16 +834,26 @@ class RadioController extends ChangeNotifier {
 
   Future<void> _processAudio(Map<String, dynamic> message) async {
     final channelId = message['channelId']?.toString();
-    if (channelId == null || channelId != _activeChannelId) {
+    if (channelId == null) {
       return;
     }
-    final cipher = _ciphers[channelId];
+    final monitored =
+        channelId == _activeChannelId || channelId == _openChannelId;
+    if (!monitored) {
+      return;
+    }
     final envelopeJson = message['envelope'];
-    if (cipher == null || envelopeJson is! Map<String, dynamic>) {
+    if (envelopeJson is! Map<String, dynamic>) {
       return;
     }
-    final pcm = await cipher.decryptBytes(EncryptedEnvelope.fromJson(envelopeJson));
-    _audio.enqueuePlayback(pcm);
+    final pcm = await _decryptAudio(
+      EncryptedEnvelope.fromJson(envelopeJson),
+      channelId,
+    );
+    _audio.enqueuePlayback(
+      pcm,
+      source: message['from']?.toString() ?? 'remote',
+    );
     level.value = max(level.value, AudioService.estimateLevel(pcm));
     if (_recordingEnabled) {
       unawaited(_recorder.append(pcm));
@@ -738,7 +877,10 @@ class RadioController extends ChangeNotifier {
     }
     final stored = StoredMessage.fromJson(json);
     final chat = await _decryptStored(stored);
-    final list = _messagesByChannel.putIfAbsent(stored.channelId, () => <ChatMessage>[]);
+    final list = _messagesByChannel.putIfAbsent(
+      stored.channelId,
+      () => <ChatMessage>[],
+    );
     if (list.any((candidate) => candidate.id == chat.id)) {
       return;
     }
@@ -753,7 +895,10 @@ class RadioController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _replaceHistory(String channelId, List<StoredMessage> stored) async {
+  Future<void> _replaceHistory(
+    String channelId,
+    List<StoredMessage> stored,
+  ) async {
     final decrypted = <ChatMessage>[];
     for (final message in stored) {
       decrypted.add(await _decryptStored(message));
@@ -763,7 +908,8 @@ class RadioController extends ChangeNotifier {
       for (final message in decrypted) message.id: message,
       for (final message in existing) message.id: message,
     };
-    final merged = byId.values.toList()..sort((a, b) => a.sentAt.compareTo(b.sentAt));
+    final merged = byId.values.toList()
+      ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
     if (merged.length > 200) {
       merged.removeRange(0, merged.length - 200);
     }
@@ -772,21 +918,10 @@ class RadioController extends ChangeNotifier {
   }
 
   Future<ChatMessage> _decryptStored(StoredMessage stored) async {
-    final cipher = _ciphers[stored.channelId];
-    if (cipher == null) {
-      return ChatMessage(
-        id: stored.id,
-        channelId: stored.channelId,
-        fromDeviceId: stored.fromDeviceId,
-        fromCallsign: stored.fromCallsign,
-        sentAt: stored.sentAt,
-        text: '',
-        isMine: stored.fromDeviceId == myId,
-        decryptFailed: true,
-      );
-    }
     try {
-      final clear = await cipher.decryptText(stored.envelope);
+      final clear = stored.envelope.isPlain
+          ? utf8.decode(stored.envelope.plainBytes)
+          : await _decryptTextWithCipher(stored);
       var text = clear;
       try {
         final decoded = jsonDecode(clear);
@@ -794,7 +929,7 @@ class RadioController extends ChangeNotifier {
           text = decoded['text'] as String;
         }
       } catch (_) {
-        /* legacy plaintext payload */
+        /* payload legacy in chiaro */
       }
       return ChatMessage(
         id: stored.id,
@@ -819,6 +954,41 @@ class RadioController extends ChangeNotifier {
     }
   }
 
+  Future<String> _decryptTextWithCipher(StoredMessage stored) async {
+    final cipher = _ciphers[stored.channelId];
+    if (cipher == null) {
+      throw StateError('Chiave canale mancante per ${stored.channelId}');
+    }
+    return cipher.decryptText(stored.envelope);
+  }
+
+  Future<Uint8List> _decryptAudio(
+    EncryptedEnvelope envelope,
+    String channelId,
+  ) async {
+    if (envelope.isPlain) {
+      return envelope.plainBytes;
+    }
+    final cipher = _ciphers[channelId];
+    if (cipher == null) {
+      throw StateError('Chiave canale mancante per $channelId');
+    }
+    return cipher.decryptBytes(envelope);
+  }
+
+  /// Canale aperto: senza chiave il payload viaggia in chiaro dentro l'envelope
+  /// che il relay inoltra. Con una chiave configurata resta AES-256-GCM.
+  Future<EncryptedEnvelope> _encryptPayload(
+    List<int> data,
+    String channelId,
+  ) async {
+    final cipher = _ciphers[channelId];
+    if (cipher == null) {
+      return EncryptedEnvelope.plain(data);
+    }
+    return cipher.encryptBytes(data);
+  }
+
   void _handleSos(Map<String, dynamic> message) {
     final json = message['event'];
     if (json is! Map<String, dynamic>) {
@@ -830,9 +1000,12 @@ class RadioController extends ChangeNotifier {
     }
     _activeSos = event;
     _sirenMuted = false;
+    _sfx(RadioSfx.sos);
     unawaited(_audio.startSiren());
     unawaited(HapticFeedback.heavyImpact());
-    _setNotice('SOS di ${event.callsign}. Posizione e acknowledge disponibili.');
+    _setNotice(
+      'SOS di ${event.callsign}. Posizione e acknowledge disponibili.',
+    );
   }
 
   void _handleSosAck(Map<String, dynamic> message) {
@@ -865,8 +1038,12 @@ class RadioController extends ChangeNotifier {
 
   Future<void> _selectInitialChannel() async {
     final preferred = _settings.lastChannelId;
-    TacticalChannel? target = _channels.firstWhereOrNull((channel) => channel.id == preferred);
-    target ??= _channels.firstWhereOrNull((channel) => _joined.contains(channel.id));
+    TacticalChannel? target = _channels.firstWhereOrNull(
+      (channel) => channel.id == preferred,
+    );
+    target ??= _channels.firstWhereOrNull(
+      (channel) => _joined.contains(channel.id),
+    );
     target ??= _channels.isNotEmpty ? _channels.first : null;
     if (target == null) {
       return;
@@ -887,7 +1064,9 @@ class RadioController extends ChangeNotifier {
   }
 
   Future<void> selectChannel(String channelId) async {
-    final channel = _channels.firstWhereOrNull((candidate) => candidate.id == channelId);
+    final channel = _channels.firstWhereOrNull(
+      (candidate) => candidate.id == channelId,
+    );
     if (channel == null) {
       return;
     }
@@ -896,6 +1075,7 @@ class RadioController extends ChangeNotifier {
     }
     _activeChannelId = channelId;
     _unread[channelId] = 0;
+    _sfx(RadioSfx.channelSwitch);
     _settings = _settings.copyWith(lastChannelId: channelId);
     unawaited(_storage.saveSettings(_settings));
     if (isConnected) {
@@ -905,6 +1085,37 @@ class RadioController extends ChangeNotifier {
       await _recorder.stop();
       await _recorder.start(channel.name);
     }
+    _notify();
+  }
+
+  /// Apre o chiude il canale tenuto in ascolto continuo.
+  Future<void> toggleOpenChannel(String channelId) async {
+    final channel = _channels.firstWhereOrNull(
+      (candidate) => candidate.id == channelId,
+    );
+    if (channel == null) {
+      return;
+    }
+    if (_openChannelId == channelId) {
+      _openChannelId = null;
+      _settings = _settings.copyWith(clearOpenChannelId: true);
+      await _storage.saveSettings(_settings);
+      _sfx(RadioSfx.channelSwitch);
+      _setNotice('Canale aperto chiuso. ${channel.name} resta nella rete.');
+      _notify();
+      return;
+    }
+    _openChannelId = channelId;
+    _settings = _settings.copyWith(openChannelId: channelId);
+    await _storage.saveSettings(_settings);
+    _joined.add(channelId);
+    if (isConnected) {
+      _relay.send({'type': 'join_channel', 'channelId': channelId});
+    }
+    _sfx(RadioSfx.channelSwitch);
+    _setNotice(
+      'Canale aperto: ${channel.name} resta in ascolto anche fuori dalla schermata radio.',
+    );
     _notify();
   }
 
@@ -922,7 +1133,7 @@ class RadioController extends ChangeNotifier {
       if (!_channels.any((candidate) => candidate.id == channel.id)) {
         _channels = [..._channels, channel];
       }
-      await generateChannelKey(channel.id);
+      // Canale aperto: nessuna chiave generata, chi è connesso può parlare.
       _joined.add(channel.id);
       if (isConnected) {
         _relay.send({'type': 'join_channel', 'channelId': channel.id});
@@ -969,7 +1180,9 @@ class RadioController extends ChangeNotifier {
     if (id == null) {
       return null;
     }
-    final channel = _channels.firstWhereOrNull((candidate) => candidate.id == id);
+    final channel = _channels.firstWhereOrNull(
+      (candidate) => candidate.id == id,
+    );
     final key = _ciphers[id]?.keyBase64;
     if (channel == null || key == null) {
       return null;
@@ -996,16 +1209,6 @@ class RadioController extends ChangeNotifier {
     }
     if (!isConnected || channelId == null) {
       _setNotice('Relay non connesso.');
-      return;
-    }
-    if (!hasChannelKey(channelId)) {
-      _setNotice('Imposta la chiave del canale prima di trasmettere.');
-      return;
-    }
-    if (_busyTalker && !(priority && isCommander)) {
-      _setNotice(
-        'Canale occupato${_talkerCallsign != null ? ' da ${_talkerCallsign!}' : ''}.',
-      );
       return;
     }
     if (!_audioReady) {
@@ -1043,16 +1246,21 @@ class RadioController extends ChangeNotifier {
       'channelId': channelId,
       'priority': priority,
     });
+    _sfx(RadioSfx.pttPress);
   }
 
   Future<void> endPtt() async {
     if (!_pttPressed && !_transmitting) {
       return;
     }
+    final wasTransmitting = _transmitting;
     final channel = _pendingChannel ?? _activeChannelId;
     _pttPressed = false;
     if (channel != null && isConnected) {
       _relay.send({'type': 'ptt_end', 'channelId': channel});
+    }
+    if (wasTransmitting) {
+      _sfx(RadioSfx.pttRelease);
     }
     await _stopLocalTransmit();
   }
@@ -1086,11 +1294,10 @@ class RadioController extends ChangeNotifier {
 
   Future<void> _sendPcm(Uint8List pcm) async {
     final channelId = _activeChannelId;
-    final cipher = channelId == null ? null : _ciphers[channelId];
-    if (!_transmitting || channelId == null || cipher == null) {
+    if (!_transmitting || channelId == null) {
       return;
     }
-    final envelope = await cipher.encryptBytes(pcm);
+    final envelope = await _encryptPayload(pcm, channelId);
     if (!_transmitting || !isConnected) {
       return;
     }
@@ -1109,36 +1316,39 @@ class RadioController extends ChangeNotifier {
   // Messages & status
   // ---------------------------------------------------------------------------
 
-  Future<bool> sendChatMessage(String text) async {
-    final channelId = _activeChannelId;
-    final cipher = channelId == null ? null : _ciphers[channelId];
-    if (!isConnected || channelId == null) {
+  Future<bool> sendChatMessage(String text, {String? channelId}) async {
+    final targetId = channelId ?? _activeChannelId;
+    if (!isConnected || targetId == null) {
       _setNotice('Relay non connesso.');
-      return false;
-    }
-    if (cipher == null) {
-      _setNotice('Serve la chiave del canale per inviare messaggi.');
       return false;
     }
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       return false;
     }
-    final envelope = await cipher.encryptText(
-      jsonEncode({
-        'text': trimmed,
-        'at': DateTime.now().toIso8601String(),
-      }),
+    if (!_joined.contains(targetId)) {
+      _joined.add(targetId);
+      _relay.send({'type': 'join_channel', 'channelId': targetId});
+    }
+    final envelope = await _encryptPayload(
+      utf8.encode(
+        jsonEncode({'text': trimmed, 'at': DateTime.now().toIso8601String()}),
+      ),
+      targetId,
     );
     final sent = _relay.send({
       'type': 'message',
-      'channelId': channelId,
+      'channelId': targetId,
       'envelope': envelope.toJson(),
     });
     if (!sent) {
       _setNotice('Invio non riuscito.');
+      return false;
     }
-    return sent;
+    _lastChatChannelId = targetId;
+    _settings = _settings.copyWith(lastChatChannelId: targetId);
+    unawaited(_storage.saveSettings(_settings));
+    return true;
   }
 
   void setStatus(TacticalStatus status) {
@@ -1210,14 +1420,39 @@ class RadioController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> sendLocationNow() async {
+  /// Invia il fix corrente nella chat dell'ultima conversazione in cui si è
+  /// scritto (o nel canale attivo se non si è ancora scritto).
+  Future<void> sendLocationNow({bool shareInChat = true}) async {
     final position = await _location.current();
     if (position == null) {
       _setNotice('Posizione non disponibile.');
       return;
     }
     _onPosition(position);
-    _setNotice('Posizione aggiornata.');
+    if (!shareInChat) {
+      _setNotice('Posizione aggiornata.');
+      return;
+    }
+    final target = _lastChatChannelId ?? _activeChannelId;
+    final channel = _channels.firstWhereOrNull(
+      (candidate) => candidate.id == target,
+    );
+    if (target == null || channel == null) {
+      _setNotice(
+        'Posizione aggiornata. Apri una chat per condividerla con il team.',
+      );
+      return;
+    }
+    final lat = position.latitude.toStringAsFixed(6);
+    final lng = position.longitude.toStringAsFixed(6);
+    final sent = await sendChatMessage(
+      'POSIZIONE $lat, $lng\nhttps://maps.google.com/?q=$lat,$lng',
+      channelId: target,
+    );
+    if (sent) {
+      _setNotice('Posizione inviata in chat su ${channel.name}.');
+    }
+    _notify();
   }
 
   // ---------------------------------------------------------------------------
@@ -1246,14 +1481,17 @@ class RadioController extends ChangeNotifier {
         acknowledgedBy: const [],
         lat: lat,
         lng: lng,
-        message: (trimmedMessage == null || trimmedMessage.isEmpty) ? null : trimmedMessage,
+        message: (trimmedMessage == null || trimmedMessage.isEmpty)
+            ? null
+            : trimmedMessage,
       );
       _relay.send({
         'type': 'sos',
         if (lat != null) 'lat': lat,
         if (lng != null) 'lng': lng,
         if (accuracy != null) 'accuracy': accuracy,
-        if (trimmedMessage != null && trimmedMessage.isNotEmpty) 'message': trimmedMessage,
+        if (trimmedMessage != null && trimmedMessage.isNotEmpty)
+          'message': trimmedMessage,
       });
     } else {
       try {
@@ -1270,6 +1508,7 @@ class RadioController extends ChangeNotifier {
     }
     _activeSos = event;
     _sirenMuted = false;
+    _sfx(RadioSfx.sos);
     unawaited(_audio.startSiren());
     unawaited(HapticFeedback.heavyImpact());
     _notify();
@@ -1339,11 +1578,45 @@ class RadioController extends ChangeNotifier {
     }
   }
 
-  Future<void> updateSosContact({required String name, required String phone}) async {
+  Future<void> updateSosContact({
+    required String name,
+    required String phone,
+  }) async {
     _settings = _settings.copyWith(
       sosContactName: name.trim(),
       sosContactPhone: phone.trim(),
     );
+    await _storage.saveSettings(_settings);
+    _notify();
+  }
+
+  /// Apre la posizione nel navigatore esterno (Google Maps o app predefinita).
+  Future<bool> openMapsFor(LatLng? point) async {
+    if (point == null) {
+      return false;
+    }
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=${point.latitude},${point.longitude}',
+    );
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (error) {
+      _setNotice('Mappa non aperta: $error');
+      return false;
+    }
+  }
+
+  Future<void> setRadioSfx(bool enabled) async {
+    _settings = _settings.copyWith(radioSfx: enabled);
+    await _storage.saveSettings(_settings);
+    if (enabled) {
+      _sfx(RadioSfx.pttPress);
+    }
+    _notify();
+  }
+
+  Future<void> setMapStyle(String style) async {
+    _settings = _settings.copyWith(mapStyle: style);
     await _storage.saveSettings(_settings);
     _notify();
   }
@@ -1442,6 +1715,13 @@ class RadioController extends ChangeNotifier {
     }
   }
 
+  void _sfx(RadioSfx effect) {
+    if (!_audioReady || !_settings.radioSfx) {
+      return;
+    }
+    unawaited(_audio.playSfx(effect));
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1460,4 +1740,11 @@ class RadioController extends ChangeNotifier {
     level.dispose();
     super.dispose();
   }
+}
+
+class _TalkerInfo {
+  const _TalkerInfo({required this.callsign, this.priority = false});
+
+  final String callsign;
+  final bool priority;
 }

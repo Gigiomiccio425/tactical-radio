@@ -31,7 +31,8 @@ class PttButton extends StatefulWidget {
   State<PttButton> createState() => _PttButtonState();
 }
 
-class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMixin {
+class _PttButtonState extends State<PttButton>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _pulse;
 
   @override
@@ -69,15 +70,15 @@ class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMix
     final accent = active
         ? TacColors.primary
         : widget.busy
-            ? TacColors.amber
-            : TacColors.primaryDim;
+        ? TacColors.amber
+        : TacColors.primaryDim;
     final status = active
         ? 'TRASMISSIONE IN CORSO'
         : widget.pressed
-            ? 'APERTURA CANALE…'
-            : widget.busy
-                ? 'CANALE OCCUPATO${widget.talker != null ? ' · ${widget.talker}' : ''}'
-                : 'TIENI PREMUTO PER PARLARE';
+        ? 'APERTURA CANALE…'
+        : widget.busy
+        ? 'RICEZIONE${widget.talker != null ? ' · ${widget.talker}' : ''} · PUOI PARLARE'
+        : 'TIENI PREMUTO PER PARLARE';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -102,7 +103,8 @@ class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMix
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: TacColors.primary.withValues(
-                                alpha: 0.24 * (1 - ((_pulse.value + i / 3) % 1)),
+                                alpha:
+                                    0.24 * (1 - ((_pulse.value + i / 3) % 1)),
                               ),
                               width: 1.4,
                             ),
@@ -137,22 +139,21 @@ class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMix
                                     TacColors.primary.withValues(alpha: 0.95),
                                     const Color(0xFF2E9B58),
                                   ]
-                                : [
-                                    TacColors.surface2,
-                                    const Color(0xFF0A120D),
-                                  ],
+                                : [TacColors.surface2, const Color(0xFF0A120D)],
                           ),
                           border: Border.all(
                             color: active
                                 ? TacColors.primary
                                 : widget.busy
-                                    ? TacColors.amber.withValues(alpha: 0.6)
-                                    : TacColors.lineHot,
+                                ? TacColors.amber.withValues(alpha: 0.6)
+                                : TacColors.lineHot,
                             width: 1.6,
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: accent.withValues(alpha: active ? 0.34 : 0.12),
+                              color: accent.withValues(
+                                alpha: active ? 0.34 : 0.12,
+                              ),
                               blurRadius: active ? 40 : 18,
                               spreadRadius: active ? 8 : 2,
                             ),
@@ -173,7 +174,9 @@ class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMix
                               active ? 'ON AIR' : 'PTT',
                               style: TacType.display(
                                 size: 30,
-                                color: active ? TacColors.black : TacColors.text,
+                                color: active
+                                    ? TacColors.black
+                                    : TacColors.text,
                                 letterSpacing: 3,
                               ),
                             ),
@@ -210,8 +213,8 @@ class _PttButtonState extends State<PttButton> with SingleTickerProviderStateMix
             color: active
                 ? TacColors.primary
                 : widget.busy
-                    ? TacColors.amber
-                    : TacColors.muted,
+                ? TacColors.amber
+                : TacColors.muted,
             letterSpacing: 1.4,
           ),
         ),

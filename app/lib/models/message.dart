@@ -1,11 +1,26 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 class EncryptedEnvelope {
-  const EncryptedEnvelope({
-    required this.nonce,
-    required this.ciphertext,
-  });
+  const EncryptedEnvelope({required this.nonce, required this.ciphertext});
+
+  /// Canale aperto: nessuna cifratura, payload base64 in chiaro.
+  static const String plainNonce = 'plain';
 
   final String nonce;
   final String ciphertext;
+
+  bool get isPlain => nonce == plainNonce;
+
+  /// Envelope di un canale senza chiave: chi è connesso può parlare.
+  factory EncryptedEnvelope.plain(List<int> bytes) {
+    return EncryptedEnvelope(
+      nonce: plainNonce,
+      ciphertext: base64Encode(bytes),
+    );
+  }
+
+  Uint8List get plainBytes => Uint8List.fromList(base64Decode(ciphertext));
 
   factory EncryptedEnvelope.fromJson(Map<String, dynamic> json) {
     return EncryptedEnvelope(
@@ -14,10 +29,7 @@ class EncryptedEnvelope {
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'nonce': nonce,
-        'ciphertext': ciphertext,
-      };
+  Map<String, dynamic> toJson() => {'nonce': nonce, 'ciphertext': ciphertext};
 }
 
 class StoredMessage {
@@ -43,7 +55,9 @@ class StoredMessage {
       channelId: (json['channelId'] ?? '').toString(),
       fromDeviceId: (json['fromDeviceId'] ?? '').toString(),
       fromCallsign: (json['fromCallsign'] ?? 'SCONOSCIUTO').toString(),
-      sentAt: DateTime.tryParse((json['sentAt'] ?? '').toString()) ?? DateTime.now(),
+      sentAt:
+          DateTime.tryParse((json['sentAt'] ?? '').toString()) ??
+          DateTime.now(),
       envelope: EncryptedEnvelope.fromJson(
         json['envelope'] as Map<String, dynamic>? ?? const {},
       ),

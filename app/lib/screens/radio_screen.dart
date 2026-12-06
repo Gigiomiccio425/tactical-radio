@@ -7,11 +7,11 @@ import '../models/member.dart';
 import '../services/relay_service.dart';
 import '../state/radio_controller.dart';
 import '../widgets/channel_key_sheet.dart';
-import '../widgets/channel_selector.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/member_sheet.dart';
 import '../widgets/ptt_button.dart';
+import '../widgets/radio_faceplate.dart';
 import '../widgets/section_label.dart';
 import '../widgets/status_pill.dart';
 import '../widgets/tactical_button.dart';
@@ -26,10 +26,12 @@ class RadioScreen extends StatefulWidget {
     super.key,
     required this.onOpenChat,
     required this.onOpenChannels,
+    this.onOpenMap,
   });
 
   final VoidCallback onOpenChat;
   final VoidCallback onOpenChannels;
+  final VoidCallback? onOpenMap;
 
   @override
   State<RadioScreen> createState() => _RadioScreenState();
@@ -78,10 +80,6 @@ class _RadioScreenState extends State<RadioScreen> {
                     state: controller.relayState,
                     onRetry: controller.retryConnection,
                   ),
-                if (controller.isConnected && !hasKey && active != null)
-                  _MissingKeyCard(
-                    onSetup: () => showChannelKeySheet(context, controller),
-                  ),
                 const SizedBox(height: 4),
                 if (controller.channels.isEmpty)
                   TacticalCard(
@@ -115,13 +113,11 @@ class _RadioScreenState extends State<RadioScreen> {
                     ),
                   )
                 else
-                  ChannelSelector(controller: controller),
+                  RadioFaceplate(controller: controller),
                 const SizedBox(height: 10),
-                _RadioStrip(
-                  frequency: active?.frequency,
-                  hasKey: hasKey,
-                  connected: controller.isConnected,
-                ),
+                if (controller.openChannel != null &&
+                    controller.openChannelId != active?.id)
+                  _OpenChannelStrip(controller: controller),
                 const SizedBox(height: 16),
                 Row(
                   children: [
@@ -135,13 +131,18 @@ class _RadioScreenState extends State<RadioScreen> {
                         onTap: () => setState(() => _priority = !_priority),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: _priority
                                 ? TacColors.amber.withValues(alpha: 0.12)
                                 : Colors.transparent,
                             border: Border.all(
-                              color: _priority ? TacColors.amber : TacColors.line,
+                              color: _priority
+                                  ? TacColors.amber
+                                  : TacColors.line,
                             ),
                           ),
                           child: Row(
@@ -149,7 +150,9 @@ class _RadioScreenState extends State<RadioScreen> {
                               Icon(
                                 Icons.bolt_rounded,
                                 size: 12,
-                                color: _priority ? TacColors.amber : TacColors.dim,
+                                color: _priority
+                                    ? TacColors.amber
+                                    : TacColors.dim,
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -157,7 +160,9 @@ class _RadioScreenState extends State<RadioScreen> {
                                 style: TacType.mono(
                                   size: 7.5,
                                   weight: FontWeight.w700,
-                                  color: _priority ? TacColors.amber : TacColors.dim,
+                                  color: _priority
+                                      ? TacColors.amber
+                                      : TacColors.dim,
                                   letterSpacing: 0.8,
                                 ),
                               ),
@@ -223,6 +228,13 @@ class _RadioScreenState extends State<RadioScreen> {
                   onTap: () => _pickStatus(context, controller),
                 ),
                 const SizedBox(height: 10),
+                _OpenChannelLatch(
+                  controller: controller,
+                  onTap: active == null
+                      ? null
+                      : () => controller.toggleOpenChannel(active.id),
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
@@ -231,7 +243,10 @@ class _RadioScreenState extends State<RadioScreen> {
                         icon: Icons.sos_rounded,
                         variant: TacticalButtonVariant.danger,
                         onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const SosScreen()),
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                SosScreen(onOpenMap: widget.onOpenMap),
+                          ),
                         ),
                       ),
                     ),
@@ -249,7 +264,8 @@ class _RadioScreenState extends State<RadioScreen> {
                         child: TacticalButton(
                           label: 'Chiave',
                           icon: Icons.key_rounded,
-                          onPressed: () => showChannelKeySheet(context, controller),
+                          onPressed: () =>
+                              showChannelKeySheet(context, controller),
                         ),
                       ),
                     ],
@@ -261,7 +277,10 @@ class _RadioScreenState extends State<RadioScreen> {
                     'Ultimo traffico',
                     trailing: controller.unreadFor(active?.id ?? '') > 0
                         ? Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
                             color: TacColors.amber,
                             child: Text(
                               '${controller.unreadFor(active?.id ?? '')} NEW',
@@ -309,7 +328,10 @@ class _RadioScreenState extends State<RadioScreen> {
                                   const SizedBox(width: 7),
                                   Text(
                                     formatClock(lastMessage.sentAt),
-                                    style: TacType.mono(size: 8, color: TacColors.dim),
+                                    style: TacType.mono(
+                                      size: 8,
+                                      color: TacColors.dim,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -330,7 +352,10 @@ class _RadioScreenState extends State<RadioScreen> {
                             ],
                           ),
                         ),
-                        const Icon(Icons.chevron_right_rounded, color: TacColors.dim),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          color: TacColors.dim,
+                        ),
                       ],
                     ),
                   ),
@@ -339,7 +364,11 @@ class _RadioScreenState extends State<RadioScreen> {
                 Center(
                   child: Text(
                     'AES-256-GCM · PCM16 16 kHz · FRAME 40 MS',
-                    style: TacType.mono(size: 7.5, color: TacColors.dim, letterSpacing: 1.2),
+                    style: TacType.mono(
+                      size: 7.5,
+                      color: TacColors.dim,
+                      letterSpacing: 1.2,
+                    ),
                   ),
                 ),
               ],
@@ -350,7 +379,10 @@ class _RadioScreenState extends State<RadioScreen> {
     );
   }
 
-  Future<void> _pickStatus(BuildContext context, RadioController controller) async {
+  Future<void> _pickStatus(
+    BuildContext context,
+    RadioController controller,
+  ) async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: TacColors.surface,
@@ -361,7 +393,10 @@ class _RadioScreenState extends State<RadioScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('IL MIO STATO', style: TacType.display(size: 24, letterSpacing: 2)),
+              Text(
+                'IL MIO STATO',
+                style: TacType.display(size: 24, letterSpacing: 2),
+              ),
               const SizedBox(height: 4),
               Text(
                 'Aggiorna la tua disponibilità per tutta la squadra.',
@@ -372,7 +407,10 @@ class _RadioScreenState extends State<RadioScreen> {
                 (status) => Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: TacticalCard(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                     accent: status.color,
                     onTap: () {
                       controller.setStatus(status);
@@ -384,11 +422,18 @@ class _RadioScreenState extends State<RadioScreen> {
                         const SizedBox(width: 10),
                         Text(
                           status.label,
-                          style: TacType.mono(size: 9.5, color: TacColors.muted),
+                          style: TacType.mono(
+                            size: 9.5,
+                            color: TacColors.muted,
+                          ),
                         ),
                         const Spacer(),
                         if (controller.myStatus == status)
-                          const Icon(Icons.check_rounded, size: 17, color: TacColors.primary),
+                          const Icon(
+                            Icons.check_rounded,
+                            size: 17,
+                            color: TacColors.primary,
+                          ),
                       ],
                     ),
                   ),
@@ -402,69 +447,146 @@ class _RadioScreenState extends State<RadioScreen> {
   }
 }
 
-class _RadioStrip extends StatelessWidget {
-  const _RadioStrip({
-    required this.frequency,
-    required this.hasKey,
-    required this.connected,
-  });
+class _OpenChannelLatch extends StatelessWidget {
+  const _OpenChannelLatch({required this.controller, required this.onTap});
 
-  final String? frequency;
-  final bool hasKey;
-  final bool connected;
+  final RadioController controller;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return TacticalCard(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      accent: TacColors.lineHot,
-      child: Row(
-        children: [
-          _Metric(label: 'FREQ', value: frequency ?? '---.---'),
-          _divider(),
-          const _Metric(label: 'MODE', value: 'FM-N'),
-          _divider(),
-          _Metric(label: 'CRYPTO', value: hasKey ? 'AES-256' : 'NO KEY'),
-          _divider(),
-          _Metric(label: 'LINK', value: connected ? 'UP' : 'DOWN'),
-        ],
+    final active = controller.activeChannel;
+    final open = active != null && controller.isChannelOpen(active.id);
+    final color = controller.channelColor(active?.id);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        decoration: BoxDecoration(
+          color: open
+              ? color.withValues(alpha: 0.09)
+              : TacColors.surface.withValues(alpha: 0.6),
+          border: Border.all(
+            color: open ? color.withValues(alpha: 0.7) : TacColors.line,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              open
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              size: 17,
+              color: open ? color : TacColors.dim,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'CANALE APERTO',
+                    style: TacType.mono(
+                      size: 8.5,
+                      weight: FontWeight.w700,
+                      color: open ? color : TacColors.muted,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    open
+                        ? 'In ascolto continuo anche su altre schermate e canali.'
+                        : 'Mantieni ${active?.name ?? 'il canale'} in ascolto senza selezionarlo.',
+                    style: TacType.body(
+                      size: 10.5,
+                      color: TacColors.dim,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: open
+                    ? color.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                border: Border.all(color: open ? color : TacColors.line),
+              ),
+              child: Text(
+                open ? 'APERTO' : 'CHIUSO',
+                style: TacType.mono(
+                  size: 7,
+                  weight: FontWeight.w700,
+                  color: open ? color : TacColors.dim,
+                  letterSpacing: 0.7,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
-
-  Widget _divider() => Container(
-        width: 1,
-        height: 22,
-        margin: const EdgeInsets.symmetric(horizontal: 8),
-        color: TacColors.line,
-      );
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric({required this.label, required this.value});
+class _OpenChannelStrip extends StatelessWidget {
+  const _OpenChannelStrip({required this.controller});
 
-  final String label;
-  final String value;
+  final RadioController controller;
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(label, style: TacType.label(size: 6.8, letterSpacing: 1.1)),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TacType.mono(
-              size: 8.5,
-              weight: FontWeight.w700,
-              color: TacColors.amber,
-              letterSpacing: 0.3,
+    final channel = controller.openChannel;
+    if (channel == null) {
+      return const SizedBox.shrink();
+    }
+    final color = controller.channelColor(channel.id);
+    final monitor = controller.monitorTalkerCallsign;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.06),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Container(width: 3, height: 20, color: color),
+            const SizedBox(width: 8),
+            Icon(Icons.graphic_eq_rounded, size: 13, color: color),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                monitor == null
+                    ? 'MON · ${channel.name} in ascolto'
+                    : 'MON · $monitor sta parlando su ${channel.name}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TacType.mono(
+                  size: 8,
+                  weight: FontWeight.w700,
+                  color: color,
+                  letterSpacing: 0.4,
+                ),
+              ),
             ),
-          ),
-        ],
+            GestureDetector(
+              onTap: () => controller.toggleOpenChannel(channel.id),
+              child: Icon(
+                Icons.close_rounded,
+                size: 14,
+                color: color.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -502,7 +624,8 @@ class _ConnectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final connecting = state == RelayConnectionState.connecting ||
+    final connecting =
+        state == RelayConnectionState.connecting ||
         state == RelayConnectionState.reconnecting;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -525,7 +648,9 @@ class _ConnectionCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    connecting ? 'RICONNESSIONE AL RELAY' : 'RELAY NON RAGGIUNGIBILE',
+                    connecting
+                        ? 'RICONNESSIONE AL RELAY'
+                        : 'RELAY NON RAGGIUNGIBILE',
                     style: TacType.mono(
                       size: 9,
                       weight: FontWeight.w700,
@@ -548,57 +673,6 @@ class _ConnectionCard extends StatelessWidget {
               label: 'Retry',
               compact: true,
               onPressed: connecting ? null : onRetry,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MissingKeyCard extends StatelessWidget {
-  const _MissingKeyCard({required this.onSetup});
-
-  final VoidCallback onSetup;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TacticalCard(
-        borderColor: TacColors.amber.withValues(alpha: 0.4),
-        accent: TacColors.amber,
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            const Icon(Icons.lock_open_rounded, size: 18, color: TacColors.amber),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'CHIAVE CANALE MANCANTE',
-                    style: TacType.mono(
-                      size: 9,
-                      weight: FontWeight.w700,
-                      color: TacColors.amber,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Audio e messaggi resteranno cifrati finché non configuri la chiave.',
-                    style: TacType.body(size: 11, color: TacColors.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            TacticalButton(
-              label: 'Imposta',
-              compact: true,
-              onPressed: onSetup,
             ),
           ],
         ),

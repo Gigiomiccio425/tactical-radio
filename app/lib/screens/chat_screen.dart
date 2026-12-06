@@ -5,15 +5,16 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../models/message.dart';
 import '../state/radio_controller.dart';
-import '../widgets/channel_key_sheet.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/tactical_button.dart';
 import '../widgets/tac_header.dart';
 import 'sos_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  const ChatScreen({super.key, this.onOpenMap});
+
+  /// Apre la scheda mappa dalla schermata SOS.
+  final VoidCallback? onOpenMap;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -79,7 +80,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final active = controller.activeChannel;
     final messages = controller.activeMessages;
     final hasKey = active != null && controller.hasChannelKey(active.id);
-    final canSend = controller.isConnected && active != null && hasKey;
+    final canSend = controller.isConnected && active != null;
     _scheduleScroll(messages);
 
     return Column(
@@ -96,8 +97,16 @@ class _ChatScreenState extends State<ChatScreen> {
               compact: true,
             ),
             IconButton(
+              onPressed: controller.sendLocationNow,
+              icon: const Icon(Icons.my_location_rounded, size: 19),
+              color: TacColors.amber,
+              tooltip: 'Invia posizione in chat',
+            ),
+            IconButton(
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SosScreen()),
+                MaterialPageRoute<void>(
+                  builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
+                ),
               ),
               icon: const Icon(Icons.sos_rounded, size: 20),
               color: TacColors.red,
@@ -105,40 +114,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
-        if (active != null && !hasKey)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: TacColors.amber.withValues(alpha: 0.06),
-              border: Border.all(color: TacColors.amber.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.lock_open_rounded, size: 16, color: TacColors.amber),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Chiave canale richiesta per leggere e inviare messaggi.',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: TacColors.muted,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-                TacticalButton(
-                  label: 'Configura',
-                  compact: true,
-                  onPressed: () => showChannelKeySheet(
-                    context,
-                    controller,
-                    channelId: active.id,
-                  ),
-                ),
-              ],
-            ),
-          ),
         Expanded(
           child: active == null
               ? const EmptyState(
@@ -147,25 +122,28 @@ class _ChatScreenState extends State<ChatScreen> {
                   message: 'Seleziona un canale dalla schermata Radio.',
                 )
               : messages.isEmpty
-                  ? EmptyState(
-                      icon: Icons.lock_outline_rounded,
-                      title: 'Canale silenzioso',
-                      message:
-                          'I messaggi sono cifrati end-to-end con la chiave del canale ${active.name}.',
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-                      itemCount: messages.length,
-                      itemBuilder: (context, index) {
-                        final message = messages[index];
-                        return _MessageBubble(
-                          message: message,
-                          showCallsign: index == 0 ||
-                              messages[index - 1].fromDeviceId != message.fromDeviceId,
-                        );
-                      },
-                    ),
+              ? EmptyState(
+                  icon: Icons.forum_outlined,
+                  title: 'Canale silenzioso',
+                  message:
+                      'Canale aperto ${active.name}: scrivi per aprire il traffico con la squadra connessa.',
+                )
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final message = messages[index];
+                    return _MessageBubble(
+                      message: message,
+                      encrypted: hasKey,
+                      showCallsign:
+                          index == 0 ||
+                          messages[index - 1].fromDeviceId !=
+                              message.fromDeviceId,
+                    );
+                  },
+                ),
         ),
         if (canSend)
           SizedBox(
@@ -180,7 +158,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 return GestureDetector(
                   onTap: () => _send(reply),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
+                    ),
                     decoration: BoxDecoration(
                       color: TacColors.surface2,
                       border: Border.all(color: TacColors.line),
@@ -207,7 +188,6 @@ class _ChatScreenState extends State<ChatScreen> {
         _Composer(
           controller: _text,
           enabled: canSend,
-          hasKey: hasKey,
           connected: controller.isConnected,
           onSend: _send,
         ),
@@ -217,10 +197,15 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.showCallsign});
+  const _MessageBubble({
+    required this.message,
+    required this.showCallsign,
+    required this.encrypted,
+  });
 
   final ChatMessage message;
   final bool showCallsign;
+  final bool encrypted;
 
   @override
   Widget build(BuildContext context) {
@@ -268,7 +253,11 @@ class _MessageBubble extends StatelessWidget {
             if (message.decryptFailed)
               Row(
                 children: [
-                  const Icon(Icons.lock_outline_rounded, size: 14, color: TacColors.amber),
+                  const Icon(
+                    Icons.lock_outline_rounded,
+                    size: 14,
+                    color: TacColors.amber,
+                  ),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
@@ -285,16 +274,26 @@ class _MessageBubble extends StatelessWidget {
             else
               Text(
                 message.text,
-                style: TacType.body(size: 13.5, color: TacColors.text, height: 1.4),
+                style: TacType.body(
+                  size: 13.5,
+                  color: TacColors.text,
+                  height: 1.4,
+                ),
               ),
             const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                const Icon(Icons.lock_outline_rounded, size: 8, color: TacColors.dim),
+                Icon(
+                  encrypted
+                      ? Icons.lock_outline_rounded
+                      : Icons.lock_open_rounded,
+                  size: 8,
+                  color: TacColors.dim,
+                ),
                 const SizedBox(width: 3),
                 Text(
-                  'AES-256',
+                  encrypted ? 'AES-256' : 'APERTO',
                   style: TacType.mono(size: 6.5, color: TacColors.dim),
                 ),
               ],
@@ -310,24 +309,18 @@ class _Composer extends StatelessWidget {
   const _Composer({
     required this.controller,
     required this.enabled,
-    required this.hasKey,
     required this.connected,
     required this.onSend,
   });
 
   final TextEditingController controller;
   final bool enabled;
-  final bool hasKey;
   final bool connected;
   final VoidCallback onSend;
 
   @override
   Widget build(BuildContext context) {
-    final hint = !connected
-        ? 'Relay non connesso…'
-        : !hasKey
-            ? 'Chiave canale richiesta'
-            : 'Messaggio cifrato…';
+    final hint = !connected ? 'Relay non connesso…' : 'Messaggio al canale…';
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
@@ -353,7 +346,10 @@ class _Composer extends StatelessWidget {
               decoration: InputDecoration(
                 hintText: hint,
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
               ),
             ),
           ),

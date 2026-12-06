@@ -17,7 +17,10 @@ import '../widgets/tac_header.dart';
 import 'settings_screen.dart';
 
 class SosScreen extends StatefulWidget {
-  const SosScreen({super.key});
+  const SosScreen({super.key, this.onOpenMap});
+
+  /// Porta alla scheda mappa con il marker SOS.
+  final VoidCallback? onOpenMap;
 
   @override
   State<SosScreen> createState() => _SosScreenState();
@@ -88,7 +91,9 @@ class _SosScreenState extends State<SosScreen> {
     });
     if (event == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('SOS non inviato. Controlla la connessione.')),
+        const SnackBar(
+          content: Text('SOS non inviato. Controlla la connessione.'),
+        ),
       );
       return;
     }
@@ -111,9 +116,21 @@ class _SosScreenState extends State<SosScreen> {
             subtitle: 'PROTOCOLLO DI EMERGENZA',
             showBack: true,
             actions: [
+              if (widget.onOpenMap != null)
+                IconButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onOpenMap!();
+                  },
+                  icon: const Icon(Icons.map_outlined, size: 19),
+                  color: TacColors.primary,
+                  tooltip: 'Apri mappa',
+                ),
               IconButton(
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
                 ),
                 icon: const Icon(Icons.settings_outlined, size: 19),
                 color: TacColors.muted,
@@ -127,22 +144,36 @@ class _SosScreenState extends State<SosScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (event != null)
-                    _ActiveSosCard(event: event, controller: controller)
+                    _ActiveSosCard(
+                      event: event,
+                      controller: controller,
+                      onOpenMap: widget.onOpenMap,
+                    )
                   else ...[
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: TacColors.red.withValues(alpha: 0.07),
-                        border: Border.all(color: TacColors.red.withValues(alpha: 0.5)),
+                        border: Border.all(
+                          color: TacColors.red.withValues(alpha: 0.5),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.warning_amber_rounded, size: 20, color: TacColors.red),
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            size: 20,
+                            color: TacColors.red,
+                          ),
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
                               'Questa azione attiva la sirena su tutti i dispositivi e condivide la posizione con il team. Usala solo in emergenza.',
-                              style: TacType.body(size: 11.5, color: TacColors.muted, height: 1.45),
+                              style: TacType.body(
+                                size: 11.5,
+                                color: TacColors.muted,
+                                height: 1.45,
+                              ),
                             ),
                           ),
                         ],
@@ -159,13 +190,18 @@ class _SosScreenState extends State<SosScreen> {
                         return GestureDetector(
                           onTap: () => setState(() => _reason.text = reason.$2),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: selected
                                   ? TacColors.red.withValues(alpha: 0.10)
                                   : TacColors.surface2,
                               border: Border.all(
-                                color: selected ? TacColors.red.withValues(alpha: 0.6) : TacColors.line,
+                                color: selected
+                                    ? TacColors.red.withValues(alpha: 0.6)
+                                    : TacColors.line,
                               ),
                             ),
                             child: Text(
@@ -173,7 +209,9 @@ class _SosScreenState extends State<SosScreen> {
                               style: TacType.mono(
                                 size: 8,
                                 weight: FontWeight.w700,
-                                color: selected ? TacColors.red : TacColors.muted,
+                                color: selected
+                                    ? TacColors.red
+                                    : TacColors.muted,
                                 letterSpacing: 0.5,
                               ),
                             ),
@@ -195,7 +233,9 @@ class _SosScreenState extends State<SosScreen> {
                     const SizedBox(height: 12),
                     TacticalCard(
                       padding: const EdgeInsets.all(12),
-                      accent: controller.ownLocation == null ? TacColors.amber : TacColors.primaryDim,
+                      accent: controller.ownLocation == null
+                          ? TacColors.amber
+                          : TacColors.primaryDim,
                       child: Row(
                         children: [
                           Icon(
@@ -221,7 +261,10 @@ class _SosScreenState extends State<SosScreen> {
                                   controller.ownLocation == null
                                       ? 'In acquisizione…'
                                       : '${controller.ownLocation!.latitude.toStringAsFixed(5)}, ${controller.ownLocation!.longitude.toStringAsFixed(5)}',
-                                  style: TacType.mono(size: 10, color: TacColors.text),
+                                  style: TacType.mono(
+                                    size: 10,
+                                    color: TacColors.text,
+                                  ),
                                 ),
                               ],
                             ),
@@ -229,7 +272,8 @@ class _SosScreenState extends State<SosScreen> {
                           TacticalButton(
                             label: 'Aggiorna',
                             compact: true,
-                            onPressed: controller.sendLocationNow,
+                            onPressed: () =>
+                                controller.sendLocationNow(shareInChat: false),
                           ),
                         ],
                       ),
@@ -240,13 +284,20 @@ class _SosScreenState extends State<SosScreen> {
                       accent: TacColors.amber,
                       child: Row(
                         children: [
-                          const Icon(Icons.sms_outlined, size: 18, color: TacColors.amber),
+                          const Icon(
+                            Icons.sms_outlined,
+                            size: 18,
+                            color: TacColors.amber,
+                          ),
                           const SizedBox(width: 9),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('SMS AL CONTATTO', style: TacType.label(size: 7.5)),
+                                Text(
+                                  'SMS AL CONTATTO',
+                                  style: TacType.label(size: 7.5),
+                                ),
                                 const SizedBox(height: 2),
                                 Text(
                                   controller.settings.sosContactPhone.isEmpty
@@ -254,7 +305,11 @@ class _SosScreenState extends State<SosScreen> {
                                       : '${controller.settings.sosContactName} · ${controller.settings.sosContactPhone}',
                                   style: TacType.mono(
                                     size: 9,
-                                    color: controller.settings.sosContactPhone.isEmpty
+                                    color:
+                                        controller
+                                            .settings
+                                            .sosContactPhone
+                                            .isEmpty
                                         ? TacColors.amber
                                         : TacColors.text,
                                   ),
@@ -266,7 +321,9 @@ class _SosScreenState extends State<SosScreen> {
                             label: 'Configura',
                             compact: true,
                             onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                              MaterialPageRoute<void>(
+                                builder: (_) => const SettingsScreen(),
+                              ),
                             ),
                           ),
                         ],
@@ -283,9 +340,12 @@ class _SosScreenState extends State<SosScreen> {
                         const Spacer(),
                         Switch(
                           value: _autoSms,
-                          onChanged: (value) => setState(() => _autoSms = value),
+                          onChanged: (value) =>
+                              setState(() => _autoSms = value),
                           activeThumbColor: TacColors.primary,
-                          activeTrackColor: TacColors.primary.withValues(alpha: 0.3),
+                          activeTrackColor: TacColors.primary.withValues(
+                            alpha: 0.3,
+                          ),
                         ),
                       ],
                     ),
@@ -371,7 +431,9 @@ class _HoldButton extends StatelessWidget {
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: TacColors.red.withValues(alpha: holding ? 0.35 : 0.14),
+                      color: TacColors.red.withValues(
+                        alpha: holding ? 0.35 : 0.14,
+                      ),
                       blurRadius: holding ? 34 : 20,
                       spreadRadius: holding ? 8 : 2,
                     ),
@@ -387,10 +449,16 @@ class _HoldButton extends StatelessWidget {
                     ),
                     Text(
                       busy ? 'INVIO…' : 'SOS',
-                      style: TacType.display(size: 38, letterSpacing: 3, color: TacColors.red),
+                      style: TacType.display(
+                        size: 38,
+                        letterSpacing: 3,
+                        color: TacColors.red,
+                      ),
                     ),
                     Text(
-                      holding ? 'RILASCIA PER ANNULLARE' : 'TIENI PREMUTO 2 SEC',
+                      holding
+                          ? 'RILASCIA PER ANNULLARE'
+                          : 'TIENI PREMUTO 2 SEC',
                       textAlign: TextAlign.center,
                       style: TacType.mono(
                         size: 7.5,
@@ -442,15 +510,36 @@ class _HoldPainter extends CustomPainter {
 }
 
 class _ActiveSosCard extends StatelessWidget {
-  const _ActiveSosCard({required this.event, required this.controller});
+  const _ActiveSosCard({
+    required this.event,
+    required this.controller,
+    this.onOpenMap,
+  });
 
   final SosEvent event;
   final RadioController controller;
+  final VoidCallback? onOpenMap;
+
+  List<String> _ackCallsigns() {
+    final names = <String>[];
+    for (final id in event.acknowledgedBy) {
+      var label = id;
+      for (final member in controller.allMembers) {
+        if (member.deviceId == id) {
+          label = member.callsign;
+          break;
+        }
+      }
+      names.add(label);
+    }
+    return names;
+  }
 
   @override
   Widget build(BuildContext context) {
     final mine = event.deviceId == controller.myId;
-    final acknowledged = controller.myId != null &&
+    final acknowledged =
+        controller.myId != null &&
         event.acknowledgedBy.contains(controller.myId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,7 +592,11 @@ class _ActiveSosCard extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   event.message!,
-                  style: TacType.body(size: 14, color: TacColors.text, height: 1.45),
+                  style: TacType.body(
+                    size: 14,
+                    color: TacColors.text,
+                    height: 1.45,
+                  ),
                 ),
               ],
               const SizedBox(height: 14),
@@ -518,6 +611,13 @@ class _ActiveSosCard extends StatelessWidget {
                 label: 'ACKNOWLEDGE',
                 value: '${event.acknowledgedBy.length} operatori',
               ),
+              if (event.acknowledgedBy.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                _SosInfo(
+                  label: 'IN ASCOLTO',
+                  value: _ackCallsigns().join(' · '),
+                ),
+              ],
               const SizedBox(height: 16),
               Wrap(
                 spacing: 7,
@@ -530,6 +630,23 @@ class _ActiveSosCard extends StatelessWidget {
                       variant: TacticalButtonVariant.primary,
                       compact: true,
                       onPressed: controller.acknowledgeSos,
+                    ),
+                  if (onOpenMap != null)
+                    TacticalButton(
+                      label: 'Mappa',
+                      icon: Icons.map_outlined,
+                      compact: true,
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onOpenMap!();
+                      },
+                    ),
+                  if (event.point != null)
+                    TacticalButton(
+                      label: 'Raggiungi',
+                      icon: Icons.navigation_rounded,
+                      compact: true,
+                      onPressed: () => controller.openMapsFor(event.point),
                     ),
                   TacticalButton(
                     label: 'Sms',
@@ -582,7 +699,10 @@ class _SosInfo extends StatelessWidget {
           child: Text(label, style: TacType.label(size: 7.5)),
         ),
         Expanded(
-          child: Text(value, style: TacType.mono(size: 9.5, color: TacColors.text)),
+          child: Text(
+            value,
+            style: TacType.mono(size: 9.5, color: TacColors.text),
+          ),
         ),
       ],
     );

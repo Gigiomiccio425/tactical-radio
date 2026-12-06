@@ -2,12 +2,17 @@ manifestVersion: 1
 id: tactical-radio-relay
 category: networking
 name: Tactical Radio Relay
-version: "1.0.0"
-tagline: Relay PTT cifrato per la tua squadra
+version: "1.1.0"
+tagline: Relay PTT aperto e multi-operatore per la tua squadra
 description: >-
-  Relay privato per l'app Tactical Radio. Gestisce canali PTT, presenza,
-  posizione, messaggi cifrati end-to-end e allarmi SOS. Le chiavi dei canali
-  restano sui telefoni: il relay inoltra solo envelope AES-256-GCM.
+  Relay privato per l'app Tactical Radio. Gestisce canali PTT aperti,
+  trasmissioni simultanee, presenza, posizione, messaggi e allarmi SOS.
+  La cifratura AES-256-GCM resta opzionale per i canali riservati: le chiavi
+  restano sui telefoni e il relay non le vede.
+releaseNotes: >-
+  Canali aperti senza chiave, PTT simultaneo tra più operatori, audio su
+  altoparlante multimediale, mappe DARK/SATELLITE/TOPO e roster dei soli
+  operatori online.
 developer: Tactical Radio
 website: https://github.com/Gigiomiccio425/tactical-radio
 dependencies: []

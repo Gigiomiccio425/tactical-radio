@@ -50,16 +50,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _saveContact() async {
     setState(() => _savingContact = true);
     await context.read<RadioController>().updateSosContact(
-          name: _contactName.text,
-          phone: _contactPhone.text,
-        );
+      name: _contactName.text,
+      phone: _contactPhone.text,
+    );
     if (!mounted) {
       return;
     }
     setState(() => _savingContact = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Contatto SOS salvato.')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Contatto SOS salvato.')));
   }
 
   Future<void> _logout(RadioController controller) async {
@@ -122,11 +121,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Expanded(
                             child: Text(
                               controller.callsign,
-                              style: TacType.display(size: 28, letterSpacing: 1.5),
+                              style: TacType.display(
+                                size: 28,
+                                letterSpacing: 1.5,
+                              ),
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
                             decoration: BoxDecoration(
                               border: Border.all(
                                 color: controller.isCommander
@@ -135,11 +140,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ),
                             child: Text(
-                              controller.isCommander ? 'COMANDANTE' : 'OPERATORE',
+                              controller.isCommander
+                                  ? 'COMANDANTE'
+                                  : 'OPERATORE',
                               style: TacType.mono(
                                 size: 7.5,
                                 weight: FontWeight.w700,
-                                color: controller.isCommander ? TacColors.amber : TacColors.muted,
+                                color: controller.isCommander
+                                    ? TacColors.amber
+                                    : TacColors.muted,
                                 letterSpacing: 0.8,
                               ),
                             ),
@@ -159,9 +168,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      _InfoRow(label: 'RELAY', value: controller.session?.server.baseUrl ?? '—'),
+                      _InfoRow(
+                        label: 'RELAY',
+                        value: controller.session?.server.baseUrl ?? '—',
+                      ),
                       const SizedBox(height: 5),
-                      _InfoRow(label: 'DEVICE ID', value: controller.myId ?? '—'),
+                      _InfoRow(
+                        label: 'DEVICE ID',
+                        value: controller.myId ?? '—',
+                      ),
                     ],
                   ),
                 ),
@@ -200,14 +215,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         title: 'Condivisione posizione',
                         subtitle: 'Invia il fix GPS alla squadra e alla mappa.',
                         value: controller.locationSharing,
-                        onChanged: (value) => unawaited(controller.setLocationSharing(value)),
+                        onChanged: (value) =>
+                            unawaited(controller.setLocationSharing(value)),
                       ),
                       const Divider(height: 1, color: TacColors.line),
                       _SettingSwitch(
                         title: 'Registrazione canale',
                         subtitle: 'Salva TX/RX in WAV nella memoria privata.',
                         value: controller.recordingEnabled,
-                        onChanged: (value) => unawaited(controller.setRecordingEnabled(value)),
+                        onChanged: (value) =>
+                            unawaited(controller.setRecordingEnabled(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'Effetti audio radio',
+                        subtitle: 'Sidetone PTT, roger beep e chirp in stile Motorola.',
+                        value: controller.radioSfxEnabled,
+                        onChanged: (value) =>
+                            unawaited(controller.setRadioSfx(value)),
                       ),
                     ],
                   ),
@@ -223,7 +248,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ? Icons.notifications_active_outlined
                             : Icons.notifications_off_outlined,
                         size: 18,
-                        color: controller.pushRegistered ? TacColors.primary : TacColors.amber,
+                        color: controller.pushRegistered
+                            ? TacColors.primary
+                            : TacColors.amber,
                       ),
                       const SizedBox(width: 9),
                       Expanded(
@@ -234,8 +261,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               controller.pushRegistered
                                   ? 'PUSH REGISTRATE'
                                   : controller.firebaseReady
-                                      ? 'PUSH NON REGISTRATE'
-                                      : 'PUSH DISATTIVATE',
+                                  ? 'PUSH NON REGISTRATE'
+                                  : 'PUSH DISATTIVATE',
                               style: TacType.mono(
                                 size: 8.5,
                                 weight: FontWeight.w700,
@@ -250,7 +277,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               controller.firebaseReady
                                   ? 'Notifiche di SOS e traffico quando l\'app è in background.'
                                   : 'Aggiungi google-services.json e GoogleService-Info.plist per attivare Firebase.',
-                              style: TacType.body(size: 10.5, color: TacColors.dim, height: 1.4),
+                              style: TacType.body(
+                                size: 10.5,
+                                color: TacColors.dim,
+                                height: 1.4,
+                              ),
                             ),
                           ],
                         ),
@@ -261,13 +292,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 TacticalCard(
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const RecordingsScreen()),
+                    MaterialPageRoute<void>(
+                      builder: (_) => const RecordingsScreen(),
+                    ),
                   ),
                   padding: const EdgeInsets.all(12),
                   accent: TacColors.lineHot,
                   child: Row(
                     children: [
-                      const Icon(Icons.graphic_eq_rounded, size: 18, color: TacColors.muted),
+                      const Icon(
+                        Icons.graphic_eq_rounded,
+                        size: 18,
+                        color: TacColors.muted,
+                      ),
                       const SizedBox(width: 9),
                       Expanded(
                         child: Text(
@@ -285,7 +322,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         style: TacType.mono(size: 9, color: TacColors.amber),
                       ),
                       const SizedBox(width: 4),
-                      const Icon(Icons.chevron_right_rounded, size: 18, color: TacColors.dim),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: TacColors.dim,
+                      ),
                     ],
                   ),
                 ),
@@ -323,10 +364,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(height: 10),
                       TacticalButton(
-                        label: _savingContact ? 'Salvataggio…' : 'Salva contatto',
+                        label: _savingContact
+                            ? 'Salvataggio…'
+                            : 'Salva contatto',
                         icon: Icons.save_outlined,
                         expand: true,
                         onPressed: _savingContact ? null : _saveContact,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const SectionLabel('Configurazione'),
+                const SizedBox(height: 8),
+                TacticalCard(
+                  padding: const EdgeInsets.all(14),
+                  accent: TacColors.lineHot,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _InfoRow(
+                        label: 'CANALI',
+                        value: 'Aperti · chi è connesso può parlare',
+                      ),
+                      const SizedBox(height: 6),
+                      _InfoRow(
+                        label: 'ROSTER',
+                        value: '${controller.members.length} operatori online',
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'STILE MAPPA',
+                        style: TacType.mono(
+                          size: 8.5,
+                          weight: FontWeight.w700,
+                          color: TacColors.muted,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final entry in const {
+                            'dark': 'DARK',
+                            'satellite': 'SATELLITE',
+                            'topo': 'TOPO',
+                          }.entries)
+                            GestureDetector(
+                              onTap: () =>
+                                  unawaited(controller.setMapStyle(entry.key)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: controller.mapStyle == entry.key
+                                      ? TacColors.primary.withValues(
+                                          alpha: 0.12,
+                                        )
+                                      : Colors.transparent,
+                                  border: Border.all(
+                                    color: controller.mapStyle == entry.key
+                                        ? TacColors.primary
+                                        : TacColors.line,
+                                  ),
+                                ),
+                                child: Text(
+                                  entry.value,
+                                  style: TacType.mono(
+                                    size: 8.5,
+                                    weight: FontWeight.w700,
+                                    color: controller.mapStyle == entry.key
+                                        ? TacColors.primary
+                                        : TacColors.muted,
+                                    letterSpacing: 0.7,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -342,10 +460,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.lock_outline_rounded, size: 18, color: TacColors.primary),
+                          const Icon(
+                            Icons.lock_open_rounded,
+                            size: 18,
+                            color: TacColors.primary,
+                          ),
                           const SizedBox(width: 8),
                           Text(
-                            'CIFRATURA END-TO-END',
+                            'CIFRATURA OPZIONALE',
                             style: TacType.mono(
                               size: 9,
                               weight: FontWeight.w700,
@@ -357,8 +479,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(height: 7),
                       Text(
-                        'Audio PCM16 e messaggi sono cifrati AES-256-GCM con chiavi per canale. Il relay vede solo envelope cifrati e metadati minimi.',
-                        style: TacType.body(size: 11.5, color: TacColors.muted, height: 1.5),
+                        'I canali sono aperti: chi è connesso parla senza chiave. Se generi una chiave, audio e messaggi di quel canale passano a AES-256-GCM e il relay vede solo envelope cifrati.',
+                        style: TacType.body(
+                          size: 11.5,
+                          color: TacColors.muted,
+                          height: 1.5,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -370,7 +496,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         label: 'Chiave canale attivo',
                         icon: Icons.key_rounded,
                         compact: true,
-                        onPressed: () => showChannelKeySheet(context, controller),
+                        onPressed: () =>
+                            showChannelKeySheet(context, controller),
                       ),
                     ],
                   ),
@@ -457,7 +584,11 @@ class _SettingSwitch extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   subtitle,
-                  style: TacType.body(size: 10.5, color: TacColors.dim, height: 1.4),
+                  style: TacType.body(
+                    size: 10.5,
+                    color: TacColors.dim,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),

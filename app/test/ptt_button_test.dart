@@ -3,9 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tactical_radio/core/theme.dart';
 import 'package:tactical_radio/widgets/ptt_button.dart';
 
-Widget _host(
-  PttButton button,
-) {
+Widget _host(PttButton button) {
   return MaterialApp(
     theme: TacTheme.dark(),
     home: Scaffold(body: Center(child: button)),
@@ -42,19 +40,18 @@ void main() {
     expect(find.text('TIENI PREMUTO PER PARLARE'), findsOneWidget);
   });
 
-  testWidgets('premere e rilasciare chiama inizio e fine trasmissione', (tester) async {
+  testWidgets('premere e rilasciare chiama inizio e fine trasmissione', (
+    tester,
+  ) async {
     var starts = 0;
     var ends = 0;
     await tester.pumpWidget(
-      _host(
-        _button(
-          onPressStart: () => starts++,
-          onPressEnd: () => ends++,
-        ),
-      ),
+      _host(_button(onPressStart: () => starts++, onPressEnd: () => ends++)),
     );
 
-    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PttButton)),
+    );
     await tester.pump();
     expect(starts, 1);
     expect(ends, 0);
@@ -64,13 +61,15 @@ void main() {
     expect(ends, 1);
   });
 
-  testWidgets('un gesto annullato chiude comunque la trasmissione', (tester) async {
+  testWidgets('un gesto annullato chiude comunque la trasmissione', (
+    tester,
+  ) async {
     var ends = 0;
-    await tester.pumpWidget(
-      _host(_button(onPressEnd: () => ends++)),
-    );
+    await tester.pumpWidget(_host(_button(onPressEnd: () => ends++)));
 
-    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PttButton)),
+    );
     await tester.pump();
     await gesture.cancel();
     await tester.pump();
@@ -84,7 +83,9 @@ void main() {
       _host(_button(enabled: false, onPressStart: () => starts++)),
     );
 
-    final gesture = await tester.startGesture(tester.getCenter(find.byType(PttButton)));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PttButton)),
+    );
     await tester.pump();
     expect(starts, 0);
 
@@ -105,16 +106,18 @@ void main() {
     expect(find.text('PTT'), findsOneWidget);
   });
 
-  testWidgets('mostra il canale occupato con il nominativo', (tester) async {
+  testWidgets('mostra la ricezione con il nominativo e permette di parlare', (
+    tester,
+  ) async {
     await tester.pumpWidget(_host(_button(busy: true, talker: 'ALFA-1')));
 
-    expect(find.text('CANALE OCCUPATO · ALFA-1'), findsOneWidget);
+    expect(find.text('RICEZIONE · ALFA-1 · PUOI PARLARE'), findsOneWidget);
   });
 
-  testWidgets('mostra il canale occupato senza nominativo', (tester) async {
+  testWidgets('mostra la ricezione anche senza nominativo', (tester) async {
     await tester.pumpWidget(_host(_button(busy: true)));
 
-    expect(find.text('CANALE OCCUPATO'), findsOneWidget);
+    expect(find.text('RICEZIONE · PUOI PARLARE'), findsOneWidget);
   });
 
   testWidgets('mostra apertura canale durante la pressione', (tester) async {
