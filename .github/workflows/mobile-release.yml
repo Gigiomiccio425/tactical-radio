@@ -1,0 +1,185 @@
+name: Mobile release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  android:
+    name: Test e APK Android
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Il lint di Android (AGP recente) usa API di JDK 21: con il 17 il task
+      # lintVitalAnalyzeRelease dei plugin va in NoSuchMethodError.
+      - name: Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dipendenze
+        run: flutter pub get
+        working-directory: app
+
+      - name: Versione dell'app
+        id: version
+        run: |
+          version=$(sed -n 's/^version: \([0-9][0-9.]*\)+.*/\1/p' pubspec.yaml)
+          if [ -z "$version" ]; then
+            echo "Versione non trovata in pubspec.yaml" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Il tag $GITHUB_REF_NAME non corrisponde alla versione $version di pubspec.yaml" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        working-directory: app
+
+      - name: Test client
+        run: flutter test
+        working-directory: app
+
+      # La configurazione Android firma la release con la chiave di debug, che
+      # il runner non ha: la creiamo qui, altrimenti la build si ferma.
+      - name: Keystore di debug per la firma di release
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build APK
+        run: flutter build apk --release
+        working-directory: app
+
+      - name: Rinomina l'APK
+        id: apk
+        run: |
+          version="${{ steps.version.outputs.value }}"
+          cp app/build/app/outputs/flutter-apk/app-release.apk "tactical-radio-${version}.apk"
+          echo "path=tactical-radio-${version}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Artifact APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+  ios:
+    name: Build IPA (senza firma)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dipendenze
+        run: flutter pub get
+        working-directory: app
+
+      - name: Versione dell'app
+        id: version
+        run: |
+          version=$(sed -n 's/^version: \([0-9][0-9.]*\)+.*/\1/p' pubspec.yaml)
+          if [ -z "$version" ]; then
+            echo "Versione non trovata in pubspec.yaml" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        working-directory: app
+
+      # Senza certificati Apple la build resta non firmata: l'IPA si installa
+      # con AltStore/Sideloadly e va firmato sul dispositivo.
+      - name: Build iOS senza firma
+        run: flutter build ios --release --no-codesign
+        working-directory: app
+
+      - name: Crea l'IPA
+        id: ipa
+        run: |
+          version="${{ steps.version.outputs.value }}"
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry "tactical-radio-${version}.ipa" Payload
+          rm -rf Payload
+          echo "path=app/tactical-radio-${version}.ipa" >> "$GITHUB_OUTPUT"
+        working-directory: app
+
+      - name: Artifact IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+
+  release:
+    name: Release GitHub
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scarica APK e IPA
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Pubblica la release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          name: Tactical Radio ${{ github.ref_name }}
+          body: |
+            App Android e iOS di Tactical Radio con il relay self-hosted.
+
+            **Cosa c'è dentro**
+
+            - `tactical-radio-${{ needs.android.outputs.version }}.apk`: APK universale (arm64-v8a, armeabi-v7a, x86_64).
+              È firmato con la chiave di debug, quindi va installato a mano: non passa dal Play Store
+              e non riceverà aggiornamenti automatici.
+            - `tactical-radio-${{ needs.android.outputs.version }}.ipa`: build iOS **non firmata**.
+              Non è installabile così com'è: va firmata con AltStore, Sideloadly o un certificato
+              Apple personale. Con un account Apple gratuito la firma scade dopo 7 giorni.
+            - Relay: immagine `ghcr.io/gigiomiccio425/tactical-radio-relay:${{ needs.android.outputs.version }}`
+              (amd64 e arm64) oppure l'app «Tactical Radio Relay» nello store Umbrel.
+
+            **Per installare su Android**
+
+            1. Scarica l'APK sul telefono.
+            2. Consenti l'installazione da origini sconosciute per il browser o il file manager.
+            3. Apri l'APK e installa.
+
+            Al primo avvio l'app chiede il QR di accoppiamento, che si genera dalla console admin del
+            relay: `/admin`, con il token stampato nei log del relay al primo avvio.

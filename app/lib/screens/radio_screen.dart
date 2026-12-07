@@ -216,6 +216,7 @@ class _RadioScreenState extends State<RadioScreen> {
                     busy: controller.isBusy,
                     talker: controller.talkerCallsign,
                     priority: _priority && controller.isCommander,
+                    latched: controller.pttToggleMode,
                     onPressStart: () => controller.beginPtt(
                       priority: _priority && controller.isCommander,
                     ),
@@ -498,8 +499,8 @@ class _OpenChannelLatch extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     open
-                        ? 'In ascolto continuo anche su altre schermate e canali.'
-                        : 'Mantieni ${active?.name ?? 'il canale'} in ascolto senza selezionarlo.',
+                        ? 'In ascolto continuo e PTT a scatto: tocca il pulsante per parlare senza tenere premuto.'
+                        : 'Mantieni ${active?.name ?? 'il canale'} in ascolto e attiva il PTT a scatto.',
                     style: TacType.body(
                       size: 10.5,
                       color: TacColors.dim,

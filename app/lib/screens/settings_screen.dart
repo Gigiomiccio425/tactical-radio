@@ -512,7 +512,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       _InfoRow(
                         label: 'APP',
-                        value: 'Tactical Radio 1.0.0 (build 1)',
+                        value: 'Tactical Radio 1.2.0 (build 3)',
                       ),
                       const SizedBox(height: 6),
                       _InfoRow(

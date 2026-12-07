@@ -277,82 +277,11 @@ class _CommsPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Listener(
-            onPointerDown: canTalk ? (_) => controller.beginPtt() : null,
-            onPointerUp: (_) => controller.endPtt(),
-            onPointerCancel: (_) => controller.endPtt(),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              height: 62,
-              decoration: BoxDecoration(
-                color: controller.isTransmitting
-                    ? TacColors.primary
-                    : canTalk
-                    ? color.withValues(alpha: 0.10)
-                    : TacColors.surface2,
-                border: Border.all(
-                  color: controller.isTransmitting
-                      ? TacColors.primary
-                      : canTalk
-                      ? color.withValues(alpha: 0.7)
-                      : TacColors.line,
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    controller.isTransmitting
-                        ? Icons.wifi_tethering_rounded
-                        : Icons.mic_none_rounded,
-                    size: 20,
-                    color: controller.isTransmitting
-                        ? TacColors.black
-                        : canTalk
-                        ? color
-                        : TacColors.dim,
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        controller.isTransmitting
-                            ? 'ON AIR'
-                            : controller.isBusy
-                            ? 'OCCUPATO'
-                            : 'PTT',
-                        style: TacType.display(
-                          size: 17,
-                          letterSpacing: 1.6,
-                          color: controller.isTransmitting
-                              ? TacColors.black
-                              : TacColors.text,
-                        ),
-                      ),
-                      Text(
-                        controller.isTransmitting
-                            ? 'RILASCIA PER CHIUDERE'
-                            : canTalk
-                            ? 'TIENI PREMUTO PER PARLARE'
-                            : 'COLLEGA IL RELAY',
-                        style: TacType.mono(
-                          size: 6,
-                          weight: FontWeight.w700,
-                          color: controller.isTransmitting
-                              ? TacColors.black.withValues(alpha: 0.7)
-                              : canTalk
-                              ? TacColors.muted
-                              : TacColors.dim,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+          _MiniPtt(
+            controller: controller,
+            color: color,
+            canTalk: canTalk,
+            latched: open,
           ),
           const SizedBox(height: 8),
           Row(
@@ -395,6 +324,113 @@ class _CommsPanel extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// PTT compatto del pannello comunicazioni: pressione continua oppure tocco
+/// singolo quando il canale aperto abilita la modalità mani libere.
+class _MiniPtt extends StatelessWidget {
+  const _MiniPtt({
+    required this.controller,
+    required this.color,
+    required this.canTalk,
+    required this.latched,
+  });
+
+  final RadioController controller;
+  final Color color;
+  final bool canTalk;
+  final bool latched;
+
+  @override
+  Widget build(BuildContext context) {
+    final transmitting = controller.isTransmitting;
+    final surface = AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      height: 62,
+      decoration: BoxDecoration(
+        color: transmitting
+            ? TacColors.primary
+            : canTalk
+            ? color.withValues(alpha: 0.10)
+            : TacColors.surface2,
+        border: Border.all(
+          color: transmitting
+              ? TacColors.primary
+              : canTalk
+              ? color.withValues(alpha: 0.7)
+              : TacColors.line,
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            transmitting
+                ? Icons.wifi_tethering_rounded
+                : Icons.mic_none_rounded,
+            size: 20,
+            color: transmitting
+                ? TacColors.black
+                : canTalk
+                ? color
+                : TacColors.dim,
+          ),
+          const SizedBox(width: 8),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                transmitting
+                    ? 'ON AIR'
+                    : controller.isBusy
+                    ? 'OCCUPATO'
+                    : 'PTT',
+                style: TacType.display(
+                  size: 17,
+                  letterSpacing: 1.6,
+                  color: transmitting ? TacColors.black : TacColors.text,
+                ),
+              ),
+              Text(
+                transmitting
+                    ? (latched ? 'TOCCA PER CHIUDERE' : 'RILASCIA PER CHIUDERE')
+                    : canTalk
+                    ? (latched
+                          ? 'TOCCA PER PARLARE'
+                          : 'TIENI PREMUTO PER PARLARE')
+                    : 'COLLEGA IL RELAY',
+                style: TacType.mono(
+                  size: 6,
+                  weight: FontWeight.w700,
+                  color: transmitting
+                      ? TacColors.black.withValues(alpha: 0.7)
+                      : canTalk
+                      ? TacColors.muted
+                      : TacColors.dim,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (latched) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: canTalk ? controller.togglePtt : null,
+        child: surface,
+      );
+    }
+    return Listener(
+      onPointerDown: canTalk ? (_) => controller.beginPtt() : null,
+      onPointerUp: (_) => controller.endPtt(),
+      onPointerCancel: (_) => controller.endPtt(),
+      child: surface,
     );
   }
 }

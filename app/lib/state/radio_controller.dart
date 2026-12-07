@@ -239,6 +239,11 @@ class RadioController extends ChangeNotifier {
   bool get channelOpen => _openChannelId != null;
   bool isChannelOpen(String channelId) => _openChannelId == channelId;
 
+  /// Il canale aperto è anche quello attivo: il PTT lavora a scatto, così si
+  /// parla senza tenere premuto il pulsante.
+  bool get pttToggleMode =>
+      _openChannelId != null && _openChannelId == _activeChannelId;
+
   /// Nominativo in ricezione sul canale aperto quando non è quello attivo.
   String? get monitorTalkerCallsign =>
       _openChannelId == _activeChannelId ? null : _talkerLabel(_openChannelId);
@@ -1097,6 +1102,9 @@ class RadioController extends ChangeNotifier {
       return;
     }
     if (_openChannelId == channelId) {
+      if (_pendingChannel == channelId && (_pttPressed || _transmitting)) {
+        await endPtt();
+      }
       _openChannelId = null;
       _settings = _settings.copyWith(clearOpenChannelId: true);
       await _storage.saveSettings(_settings);
@@ -1201,6 +1209,16 @@ class RadioController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
   // PTT & audio
   // ---------------------------------------------------------------------------
+
+  /// PTT a scatto del canale aperto: il primo tocco apre il microfono, il
+  /// secondo lo chiude. Senza canale aperto resta il push-to-talk classico.
+  Future<void> togglePtt({bool priority = false}) async {
+    if (_pttPressed || _transmitting) {
+      await endPtt();
+      return;
+    }
+    await beginPtt(priority: priority);
+  }
 
   Future<void> beginPtt({bool priority = false}) async {
     final channelId = _activeChannelId;

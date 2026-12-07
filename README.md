@@ -162,8 +162,9 @@ flutter run
 Requisiti: Flutter 3.50+ (Dart 3.14), Android SDK per Android, Xcode su macOS per iOS. Il progetto è portrait-only.
 
 - Android: `minSdk 24`, `compileSdk` gestito da Flutter; servono i permessi microfono, posizione, foreground service e notifiche già dichiarati nel manifest. Il backup Android è disabilitato per non esportare sessione e chiavi.
-- iOS: aggiungi team di firma, `NSMicrophoneUsageDescription` e `NSLocationWhenInUseUsageDescription` sono già in `Info.plist`.
+- iOS: i permessi (`NSMicrophoneUsageDescription`, `NSLocationWhenInUseUsageDescription`, fotocamera) sono già in `Info.plist`. Per una build di release serve un team di firma; il workflow `mobile-release.yml` produce anche un IPA **non firmato** (`flutter build ios --release --no-codesign`), da firmare con AltStore/Sideloadly.
 - La sirena è `app/assets/audio/siren.wav`; i font sono in `app/assets/fonts`.
+- Gli effetti radio (PTT, roger beep, squelch, cambio canale) sono sintetizzati in `app/lib/services/radio_sfx.dart`: nessun campione audio di terzi, quindi nessun vincolo di licenza.
 - Le registrazioni finiscono nella cartella documenti privata dell'app e non vengono sincronizzate.
 
 ## Sicurezza e limiti

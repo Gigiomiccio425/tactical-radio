@@ -16,6 +16,7 @@ PttButton _button({
   bool pressed = false,
   bool busy = false,
   bool priority = false,
+  bool latched = false,
   String? talker,
   VoidCallback? onPressStart,
   VoidCallback? onPressEnd,
@@ -26,6 +27,7 @@ PttButton _button({
     pressed: pressed,
     busy: busy,
     priority: priority,
+    latched: latched,
     talker: talker,
     onPressStart: onPressStart ?? () {},
     onPressEnd: onPressEnd ?? () {},
@@ -131,5 +133,52 @@ void main() {
 
     expect(find.text('PRIORITÀ COMANDANTE'), findsOneWidget);
     expect(find.text('PUSH TO TALK'), findsNothing);
+  });
+
+  testWidgets(
+    'canale aperto: un tocco apre la trasmissione senza tenerla premuta',
+    (tester) async {
+      var starts = 0;
+      var ends = 0;
+
+      await tester.pumpWidget(
+        _host(
+          _button(
+            latched: true,
+            onPressStart: () => starts++,
+            onPressEnd: () => ends++,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byType(PttButton));
+      await tester.pump();
+
+      expect(starts, 1);
+      expect(ends, 0);
+      expect(find.text('MANI LIBERE · TOCCA PER PARLARE'), findsOneWidget);
+    },
+  );
+
+  testWidgets('canale aperto: un secondo tocco chiude la trasmissione', (
+    tester,
+  ) async {
+    var ends = 0;
+
+    await tester.pumpWidget(
+      _host(
+        _button(latched: true, transmitting: true, onPressEnd: () => ends++),
+      ),
+    );
+
+    await tester.tap(find.byType(PttButton));
+    await tester.pump();
+
+    expect(ends, 1);
+    expect(find.text('TRASMISSIONE · TOCCA PER CHIUDERE'), findsOneWidget);
+
+    // Stop the repeating pulse animation before the test ends.
+    await tester.pumpWidget(_host(_button(latched: true)));
+    await tester.pump();
   });
 }

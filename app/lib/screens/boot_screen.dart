@@ -85,8 +85,12 @@ class BootScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'v1.0.0 · SELF-HOSTED',
-                    style: TacType.mono(size: 8, color: TacColors.dim, letterSpacing: 1.4),
+                    'v1.2.0 · SELF-HOSTED',
+                    style: TacType.mono(
+                      size: 8,
+                      color: TacColors.dim,
+                      letterSpacing: 1.4,
+                    ),
                   ),
                 ],
               ),
@@ -113,7 +117,9 @@ class _BootMark extends StatelessWidget {
             height: 94,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(color: TacColors.primary.withValues(alpha: 0.5)),
+              border: Border.all(
+                color: TacColors.primary.withValues(alpha: 0.5),
+              ),
               boxShadow: [
                 BoxShadow(
                   color: TacColors.primary.withValues(alpha: 0.16),
@@ -146,7 +152,14 @@ class _BootFlag extends StatelessWidget {
       children: [
         Container(width: 4, height: 4, color: TacColors.primaryDim),
         const SizedBox(width: 6),
-        Text(label, style: TacType.mono(size: 8, color: TacColors.dim, letterSpacing: 1.2)),
+        Text(
+          label,
+          style: TacType.mono(
+            size: 8,
+            color: TacColors.dim,
+            letterSpacing: 1.2,
+          ),
+        ),
       ],
     );
   }

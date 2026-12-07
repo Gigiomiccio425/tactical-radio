@@ -16,6 +16,7 @@ class PttButton extends StatefulWidget {
     required this.onPressEnd,
     this.talker,
     this.priority = false,
+    this.latched = false,
   });
 
   final bool enabled;
@@ -26,6 +27,10 @@ class PttButton extends StatefulWidget {
   final VoidCallback onPressEnd;
   final String? talker;
   final bool priority;
+
+  /// Canale aperto: il PTT è a scatto, un tocco apre e un altro chiude la
+  /// trasmissione invece di richiedere la pressione continua.
+  final bool latched;
 
   @override
   State<PttButton> createState() => _PttButtonState();
@@ -73,11 +78,15 @@ class _PttButtonState extends State<PttButton>
         ? TacColors.amber
         : TacColors.primaryDim;
     final status = active
-        ? 'TRASMISSIONE IN CORSO'
+        ? widget.latched
+              ? 'TRASMISSIONE · TOCCA PER CHIUDERE'
+              : 'TRASMISSIONE IN CORSO'
         : widget.pressed
         ? 'APERTURA CANALE…'
         : widget.busy
         ? 'RICEZIONE${widget.talker != null ? ' · ${widget.talker}' : ''} · PUOI PARLARE'
+        : widget.latched
+        ? 'MANI LIBERE · TOCCA PER PARLARE'
         : 'TIENI PREMUTO PER PARLARE';
 
     return Column(
@@ -115,18 +124,18 @@ class _PttButtonState extends State<PttButton>
                     size: const Size(252, 238),
                     painter: _RingPainter(accent: accent, active: active),
                   ),
-                  Listener(
-                    onPointerDown: widget.enabled
-                        ? (_) {
-                            HapticFeedback.mediumImpact();
-                            widget.onPressStart();
-                          }
-                        : null,
-                    onPointerUp: (_) => widget.onPressEnd(),
-                    onPointerCancel: (_) => widget.onPressEnd(),
+                  _PttTouchArea(
+                    enabled: widget.enabled,
+                    latched: widget.latched,
+                    transmitting: widget.transmitting,
+                    pressed: widget.pressed,
+                    onPressStart: widget.onPressStart,
+                    onPressEnd: widget.onPressEnd,
                     child: Semantics(
                       button: true,
-                      label: 'Push to talk',
+                      label: widget.latched
+                          ? 'Tocca per parlare o chiudere'
+                          : 'Tieni premuto per parlare',
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 160),
                         width: 178,
@@ -184,6 +193,10 @@ class _PttButtonState extends State<PttButton>
                             Text(
                               widget.priority
                                   ? 'PRIORITÀ COMANDANTE'
+                                  : widget.latched
+                                  ? (active
+                                        ? 'TOCCA PER CHIUDERE'
+                                        : 'TOCCA PER PARLARE')
                                   : 'PUSH TO TALK',
                               style: TacType.mono(
                                 size: 7.5,
@@ -214,11 +227,66 @@ class _PttButtonState extends State<PttButton>
                 ? TacColors.primary
                 : widget.busy
                 ? TacColors.amber
+                : widget.latched
+                ? TacColors.primaryDim
                 : TacColors.muted,
             letterSpacing: 1.4,
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Area di tocco del PTT: pressione continua di default, tocco singolo
+/// quando il canale aperto attiva la modalità mani libere.
+class _PttTouchArea extends StatelessWidget {
+  const _PttTouchArea({
+    required this.enabled,
+    required this.latched,
+    required this.transmitting,
+    required this.pressed,
+    required this.onPressStart,
+    required this.onPressEnd,
+    required this.child,
+  });
+
+  final bool enabled;
+  final bool latched;
+  final bool transmitting;
+  final bool pressed;
+  final VoidCallback onPressStart;
+  final VoidCallback onPressEnd;
+  final Widget child;
+
+  void _toggle() {
+    HapticFeedback.mediumImpact();
+    if (transmitting || pressed) {
+      onPressEnd();
+    } else {
+      onPressStart();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (latched) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? _toggle : null,
+        child: child,
+      );
+    }
+    return Listener(
+      onPointerDown: enabled
+          ? (_) {
+              HapticFeedback.mediumImpact();
+              onPressStart();
+            }
+          : null,
+      onPointerUp: (_) => onPressEnd(),
+      onPointerCancel: (_) => onPressEnd(),
+      child: child,
     );
   }
 }
@@ -233,6 +301,38 @@ class _RingPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = size.width * 0.42;
+
+    // Ghiera zigrinata e fascia cromata, come il tasto meccanico di una radio.
+    final knurl = Paint()
+      ..color = const Color(0xFF44564A).withValues(alpha: active ? 1 : 0.7)
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 72; i++) {
+      final angle = i / 72 * math.pi * 2;
+      final direction = Offset(math.cos(angle), math.sin(angle));
+      canvas.drawLine(
+        center + direction * (radius + 2),
+        center + direction * (radius + (i.isEven ? 8 : 6)),
+        knurl,
+      );
+    }
+    canvas.drawCircle(
+      center,
+      radius + 4,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..shader = const SweepGradient(
+          colors: [
+            Color(0xFF2C3A30),
+            Color(0xFF9BAF9F),
+            Color(0xFF3A4A3E),
+            Color(0xFF7E9384),
+            Color(0xFF2C3A30),
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: radius + 4)),
+    );
+
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1
@@ -251,6 +351,14 @@ class _RingPainter extends CustomPainter {
         paint,
       );
     }
+    canvas.drawCircle(
+      center,
+      radius - 5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.white.withValues(alpha: 0.06),
+    );
     final tickPaint = Paint()
       ..strokeWidth = 1
       ..color = TacColors.muted.withValues(alpha: 0.4);

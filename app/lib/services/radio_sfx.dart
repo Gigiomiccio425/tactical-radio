@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// Effetti sonori in stile radio professionale (Motorola): sidetone di
-/// apertura PTT, "roger beep" di chiusura, chirp di cambio canale e buzzer di
-/// errore. I toni sono sintetizzati in PCM16 mono a 16 kHz, lo stesso formato
-/// del canale voce, e riprodotti dal motore audio dell'app.
+/// Effetti sonori in stile radio professionale: click meccanico del PTT,
+/// sidetone di apertura, roger beep con coda di squelch, detent del selettore
+/// canali e buzzer di errore.
+///
+/// Tutti i suoni sono sintetizzati qui, campione per campione: non viene
+/// caricato alcun file audio di terzi, quindi non ci sono licenze o diritti
+/// da rispettare (equivale a un'opera originale CC0).
 enum RadioSfx {
   pttPress,
   pttRelease,
@@ -27,19 +30,34 @@ class RadioSfxSynth {
       totalSamples += _samplesFor(segment.ms);
     }
     final data = ByteData(totalSamples * 2);
+    final random = math.Random(0x5EED);
     var index = 0;
+
     for (final segment in segments) {
       final count = _samplesFor(segment.ms);
+      var filtered = 0.0;
       for (var i = 0; i < count; i++) {
         var value = 0.0;
-        if (segment.freq > 0 && segment.gain > 0) {
+        if (segment.noise && segment.gain > 0) {
+          final white = random.nextDouble() * 2 - 1;
+          filtered += (white - filtered) * segment.filter;
+          final shaped = white - filtered * 0.55;
+          // La coda di squelch decade in fretta, come la portante che cade.
+          final decay = math.pow(1 - i / count, 1.7).toDouble();
+          final attack = i < 24 ? i / 24 : 1.0;
+          value = shaped * decay * attack * segment.gain;
+        } else if (segment.click && segment.gain > 0) {
+          final white = random.nextDouble() * 2 - 1;
+          final decay = math.pow(1 - i / count, 2.6).toDouble();
+          value = white * decay * segment.gain;
+        } else if (segment.freq > 0 && segment.gain > 0) {
           final t = i / sampleRate;
           final fundamental = math.sin(2 * math.pi * segment.freq * t);
-          final harmonic = math.sin(2 * math.pi * segment.freq * 2 * t) * 0.22;
+          final harmonic = math.sin(2 * math.pi * segment.freq * 2 * t) * 0.18;
           final envelope = _envelope(i, count);
           value = (fundamental + harmonic) * envelope * segment.gain;
           if (segment.clipped) {
-            value = (value * 1.8).clamp(-0.72, 0.72);
+            value = (value * 2.4).clamp(-0.7, 0.7);
           }
         }
         final sample = (value.clamp(-1.0, 1.0) * 32767).round();
@@ -52,47 +70,57 @@ class RadioSfxSynth {
 
   static List<_Segment> _segmentsFor(RadioSfx effect) {
     return switch (effect) {
-      // "Bip-bip" rapido quando si apre il canale.
+      // Click del tasto + "bip-bop" di apertura portante.
       RadioSfx.pttPress => const <_Segment>[
-        _Segment(1500, 28, gain: 0.20),
-        _Segment(0, 10),
-        _Segment(1950, 34, gain: 0.22),
+        _Segment(6, click: true, gain: 0.42),
+        _Segment(8),
+        _Segment(26, freq: 1480, gain: 0.22),
+        _Segment(8),
+        _Segment(30, freq: 1900, gain: 0.20),
       ],
-      // Roger beep di chiusura trasmissione.
+      // Roger beep di chiusura, click e coda di statica che si spegne.
       RadioSfx.pttRelease => const <_Segment>[
-        _Segment(1150, 58, gain: 0.20),
-        _Segment(0, 28),
-        _Segment(900, 70, gain: 0.18),
+        _Segment(62, freq: 1200, gain: 0.20),
+        _Segment(12),
+        _Segment(5, click: true, gain: 0.30),
+        _Segment(130, noise: true, gain: 0.20, filter: 0.38),
       ],
-      // Chirp meccanico del selettore canali.
+      // Scatto meccanico del selettore con un soffio di statica.
       RadioSfx.channelSwitch => const <_Segment>[
-        _Segment(1250, 20, gain: 0.16),
-        _Segment(0, 14),
-        _Segment(1800, 26, gain: 0.18),
+        _Segment(5, click: true, gain: 0.38),
+        _Segment(6),
+        _Segment(26, noise: true, gain: 0.15, filter: 0.82),
+        _Segment(5),
+        _Segment(24, freq: 1680, gain: 0.16),
       ],
       // Buzzer basso per comando rifiutato.
       RadioSfx.error => const <_Segment>[
-        _Segment(320, 90, gain: 0.16, clipped: true),
-        _Segment(0, 22),
-        _Segment(260, 110, gain: 0.16, clipped: true),
+        _Segment(80, freq: 300, gain: 0.16, clipped: true),
+        _Segment(22),
+        _Segment(105, freq: 240, gain: 0.16, clipped: true),
       ],
-      // Alert breve all'arrivo di una portante.
-      RadioSfx.rxStart => const <_Segment>[_Segment(2050, 24, gain: 0.10)],
+      // Apertura squelch: brevissima statica all'arrivo della portante.
+      RadioSfx.rxStart => const <_Segment>[
+        _Segment(3, click: true, gain: 0.28),
+        _Segment(26, noise: true, gain: 0.22, filter: 0.88),
+        _Segment(4),
+      ],
       // Sequenza di emergenza, prima della sirena.
       RadioSfx.sos => const <_Segment>[
-        _Segment(920, 120, gain: 0.22),
-        _Segment(0, 40),
-        _Segment(700, 150, gain: 0.22),
-        _Segment(0, 40),
-        _Segment(920, 120, gain: 0.22),
+        _Segment(120, freq: 920, gain: 0.22),
+        _Segment(40),
+        _Segment(150, freq: 700, gain: 0.22),
+        _Segment(40),
+        _Segment(120, freq: 920, gain: 0.22),
       ],
-      // Tono di accensione della radio.
+      // Click di accensione e triade di avvio.
       RadioSfx.powerOn => const <_Segment>[
-        _Segment(523, 55, gain: 0.16),
-        _Segment(0, 12),
-        _Segment(659, 55, gain: 0.16),
-        _Segment(0, 12),
-        _Segment(784, 75, gain: 0.18),
+        _Segment(4, click: true, gain: 0.30),
+        _Segment(50, freq: 523, gain: 0.15),
+        _Segment(10),
+        _Segment(50, freq: 659, gain: 0.15),
+        _Segment(10),
+        _Segment(70, freq: 784, gain: 0.17),
       ],
     };
   }
@@ -105,8 +133,8 @@ class RadioSfxSynth {
     if (count <= 1) {
       return 1;
     }
-    const attackSamples = 48;
-    const releaseSamples = 160;
+    const attackSamples = 40;
+    const releaseSamples = 150;
     final attack = index < attackSamples ? index / attackSamples : 1.0;
     final remaining = count - index - 1;
     final release = remaining < releaseSamples
@@ -117,10 +145,21 @@ class RadioSfxSynth {
 }
 
 class _Segment {
-  const _Segment(this.freq, this.ms, {this.gain = 0.2, this.clipped = false});
+  const _Segment(
+    this.ms, {
+    this.freq = 0,
+    this.gain = 0,
+    this.noise = false,
+    this.click = false,
+    this.filter = 0.5,
+    this.clipped = false,
+  });
 
-  final double freq;
   final int ms;
+  final double freq;
   final double gain;
+  final bool noise;
+  final bool click;
+  final double filter;
   final bool clipped;
 }
