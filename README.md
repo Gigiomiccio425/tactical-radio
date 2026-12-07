@@ -2,7 +2,7 @@
 
 Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Docker sul tuo Umbrel (o a qualsiasi host Docker) e offre canali, push-to-talk, messaggi cifrati, posizione live, mappa e SOS. Nessun servizio cloud proprietario: il relay è tuo, le chiavi dei canali restano sui telefoni.
 
-> **Stato**: MVP completo + funzioni tattiche (SOS, mappa, E2EE, priorità, registrazioni, messaggi rapidi). Il relay è verificato con build e test automatici; l'app è verificata con `flutter analyze` e 54 test client. Le build native Android/iOS e le notifiche push reali richiedono SDK, firma e file Firebase che non sono inclusi in questo repository.
+> **Stato**: release 1.3.0. Radio da campo con icona dedicata, controlli audio reali (muto, volume, squelch, monitor, scan), mappe online/offline, notifiche locali e centro notifiche, collegamento solo HTTPS/WSS. Il relay è un centro di comando con operatori multi-dispositivo, QR per ogni dispositivo, modifica e cancellazione. Verificato con `flutter analyze`, test client e test end-to-end del relay; build native e consegna FCM reale richiedono SDK, firma e un progetto Firebase esterni al repository.
 
 ## Funzioni
 
@@ -11,12 +11,16 @@ Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Doc
 - **E2EE opzionale**: AES-256-GCM lato dispositivo per i canali con chiave; il relay vede solo `nonce` + `ciphertext`.
 - **Priorità/interrupt**: il comandante può interrompere un canale occupato.
 - **SOS** con sirena, posizione live, acknowledge, risoluzione e SMS one-tap a un contatto configurato.
-- **Mappa operativa** con marker della squadra, distanza/rotta, stili DARK/SATELLITE/TOPO e cache su disco.
+- **Mappa operativa** con marker della squadra, distanza/rotta, stili DARK/SATELLITE/TOPO, cache persistente su disco, comando "salva area" e modalità solo offline.
+- **Controlli radio** sul frontale: muto, volume, squelch regolabile, monitor squelch, scansione canali, blocco ghiera, roger beep e sidetone.
+- **Centro notifiche** in-app con registro eventi (SOS, traffico, sistema), badge non letti e routing al canale o alla mappa.
 - **Presenza e status code** (`10-8`, `10-6`, `10-7`, `CODE-3`, `CODE-4`).
 - **Chat cifrata** con risposte rapide e messaggi non decifrabili segnalati.
 - **Registrazioni locali** WAV di TX/RX, con riproduzione e cancellazione.
-- **Background**: foreground service Android + FCM; audio background iOS e notifiche push.
-- **Pairing QR** dalla console `/admin`, senza condividere password con la squadra.
+- **Background**: foreground service Android, watchdog WebSocket con riconnessione rapida, audio background iOS, notifiche locali di sistema e push FCM quando configurate.
+- **Centro di comando** `/admin`: operatori con nominativo, ruolo, note e canali; più dispositivi per operatore; QR dedicato per ogni dispositivo; modifica, revoca e cancellazione.
+- **Solo HTTPS**: l'app rifiuta indirizzi `http://` e apre il WebSocket in WSS. Il relay può terminare TLS da solo o stare dietro un reverse proxy/Tailscale Serve.
+- **Icona dedicata**: radio da campo verde/ambra generata da `app/assets/branding/app_icon.png`, con adaptive icon Android e set completo iOS.
 
 ## Architettura
 
@@ -51,7 +55,7 @@ npm test
 ADMIN_TOKEN="$(openssl rand -base64 32)" DATA_DIR="./data" npm start
 ```
 
-Apri `http://localhost:3000/admin`, inserisci il token e crea il primo pairing. In alternativa usa Docker:
+Apri `http://localhost:3000/admin` (console locale), inserisci il token e crea il primo operatore. Per il telefono serve invece l'URL HTTPS pubblico. In alternativa usa Docker:
 
 ```bash
 cp .env.example .env
@@ -66,7 +70,7 @@ Il primo avvio crea `data/meta.json`. Se non imposti `ADMIN_TOKEN`, il token amm
 
 | Variabile | Default | Uso |
 |---|---|---|
-| `PORT` | `3000` | Porta HTTP/WebSocket. |
+| `PORT` | `3000` | Porta HTTP/HTTPS e WebSocket. |
 | `DATA_DIR` | `./data` | Store JSON e chiave admin. In Docker: `/data`. |
 | `SERVER_NAME` | `Tactical Relay` | Nome mostrato in console e QR. |
 | `PUBLIC_BASE_URL` | — | URL raggiungibile dal telefono, usato nei QR. Impostalo sempre dietro proxy o Tailscale. |
@@ -74,42 +78,41 @@ Il primo avvio crea `data/meta.json`. Se non imposti `ADMIN_TOKEN`, il token amm
 | `PAIRING_TTL_MINUTES` | `15` | Scadenza codici pairing. |
 | `TOKEN_TTL_DAYS` | `90` | Durata token dispositivo. |
 | `FCM_SERVICE_ACCOUNT` | — | Path al JSON del service account Firebase. |
-| `TRUST_PROXY` | `0` | `1` dietro reverse proxy (Umbrel/app proxy). |
+| `TRUST_PROXY` | `0` | `1` dietro reverse proxy (Umbrel/app proxy). Decide anche lo schema del QR tramite `X-Forwarded-Proto`. |
+| `TLS_CERT_FILE` | — | Certificato PEM per servire HTTPS direttamente dal relay. |
+| `TLS_KEY_FILE` | — | Chiave privata PEM abbinata a `TLS_CERT_FILE`. |
 
-## Primo pairing
+## Primo pairing e operatori
 
-1. Apri `/admin` e crea un **Nuovo pairing** con nominativo e ruolo (`operator` o `commander`).
-2. Scansiona il QR dall'app, oppure inserisci a mano indirizzo del relay e codice di 8 caratteri.
-3. Ripeti per ogni telefono. Ogni pairing crea un dispositivo distinto; il nominativo deve essere unico.
-4. Crea o scegli un canale. Il canale seed è `ALPHA` (`446.031`).
-5. Il canale è subito aperto: chi è connesso può parlare e scrivere. Per un canale riservato genera una chiave (Canali → icona chiave → Genera) e condividila via QR con i membri fidati.
-6. Un canale con chiave resta cifrato AES-256-GCM; senza chiave resta aperto e chiunque sia connesso al relay può ascoltare e trasmettere.
+1. Apri `/admin` e crea un **operatore** con nominativo e ruolo (`operator` o `commander`).
+2. Dalla card dell'operatore premi **QR dispositivo**: dai un nome al telefono (es. "iPhone ALFA"), genera il QR e scanionalo dall'app. In alternativa inserisci a mano indirizzo HTTPS e codice di 8 caratteri.
+3. Per aggiungere un secondo telefono allo **stesso operatore** premi di nuovo **QR dispositivo**: ogni QR aggiunge un dispositivo, con lo stesso nominativo, ruolo e canali. Non serve creare un doppione del nominativo.
+4. Da **Modifica** puoi cambiare nominativo, ruolo, note e canali dell'operatore: i dispositivi collegati ricevono subito i nuovi canali. **Rimuovi** scollega un singolo dispositivo; **Elimina** cancella l'operatore e tutti i suoi dispositivi.
+5. Crea o scegli un canale. Il canale seed è `ALPHA` (`446.031`).
+6. Il canale è subito aperto: chi è connesso può parlare e scrivere. Per un canale riservato genera una chiave (Canali → icona chiave → Genera) e condividila via QR con i membri fidati.
+7. Un canale con chiave resta cifrato AES-256-GCM; senza chiave resta aperto e chiunque sia connesso al relay può ascoltare e trasmettere.
 
-Il QR di pairing contiene `baseUrl`; se la console viene aperta da `localhost`, il QR punterà a `localhost` e non funzionerà dal telefono. Imposta `PUBLIC_BASE_URL` all'indirizzo LAN/Tailscale corretto e rigenera il pairing.
+Il QR contiene `baseUrl`; se la console viene aperta da `localhost`, il QR punterà a `localhost` e non funzionerà dal telefono. Imposta `PUBLIC_BASE_URL` all'indirizzo **HTTPS** corretto e rigenera il pairing.
 
 ## Tailscale (consigliato)
 
 Il relay deve essere raggiungibile dal telefono anche fuori casa, senza esporre porte su Internet.
 
-1. Installa Tailscale sull'host Umbrel e sul telefono, accedi allo stesso tailnet.
-2. Trova l'IP `100.x.y.z` dell'host: `tailscale ip -4`.
-3. Imposta `PUBLIC_BASE_URL=http://100.x.y.z:3000` (Android) e riavvia il relay.
-4. Su iOS, ATS blocca HTTP verso IP pubblici/Tailscale: usa HTTPS. Con Tailscale Serve:
-   ```bash
-   tailscale serve --bg 3000
-   ```
-   poi imposta `PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net` e apri la console da quell'URL.
-5. In alternativa, pubblica il relay dietro un reverse proxy TLS e usa `https://...`.
+L'app accetta **solo HTTPS** su Android e iOS (WebSocket in WSS, `usesCleartextTraffic=false`, ATS senza eccezioni). Serve quindi un certificato attendibile dal telefono. Tre modi supportati:
 
-L'app abilita il traffico HTTP in chiaro solo per il self-hosting locale. In produzione, soprattutto iOS, usa HTTPS. La crittografia E2EE protegge audio e messaggi, ma il token di sessione e i metadati viaggiano sul trasporto: TLS è comunque importante.
+1. **Tailscale Serve** (consigliato): `tailscale serve --bg 3000`, poi `PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net` e apri la console da quell'URL.
+2. **Reverse proxy TLS** (Caddy/Nginx/Umbrel app proxy): imposta `TRUST_PROXY=1` e `PUBLIC_BASE_URL=https://...`; il QR userà `X-Forwarded-Proto`.
+3. **TLS diretto del relay**: monta certificato e chiave e imposta `TLS_CERT_FILE`/`TLS_KEY_FILE`. Il relay ascolta in HTTPS e reindirizza la console locale di conseguenza.
+
+Per lo sviluppo locale si può usare un certificato self-signed installato come attendibile sul telefono. La crittografia E2EE protegge audio e messaggi, ma token di sessione e metadati viaggiano sul trasporto: TLS resta obbligatorio.
 
 ## Umbrel
 
-La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.1.0` e `sha-…`.
+La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.3.0` (dal tag Git `v1.3.0`) e `sha-…`.
 
 ```bash
-docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.1.0 ./server
-docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.1.0
+docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.3.0 ./server
+docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.3.0
 ```
 
 Poi:
@@ -124,7 +127,7 @@ Il relay usa un entrypoint che corregge i permessi del volume `/data` e poi scen
 
 ## Firebase / push
 
-Le push sono opzionali: senza configurazione l'app funziona, ma non riceve notifiche a schermo quando è chiusa.
+Le push FCM sono opzionali. L'app include comunque **notifiche locali di sistema** per SOS e traffico quando è in background, più il **centro notifiche** interno; senza Firebase tutto questo funziona già, mentre le push servono a svegliare l'app quando è chiusa o sospesa dal sistema. Per attivare FCM segui i passi sotto.
 
 ### Android
 
@@ -154,14 +157,22 @@ Le push sono opzionali: senza configurazione l'app funziona, ma non riceve notif
 ```bash
 cd app
 flutter pub get
-flutter analyze       # 0 errori; restano info di deprecazione Flutter 3.50
+flutter analyze       # 0 errori; restano info di stile
 flutter test
 flutter run
 ```
 
+### Firma Android delle release
+
+La release Android usa una chiave stabile, non più la debug. Gradle legge `app/android/key.properties` in locale oppure queste variabili in CI: `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+
+Il workflow `.github/workflows/mobile-release.yml` richiede i secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, decodifica il keystore e produce APK + AAB firmati. Se i secret mancano, il job fallisce prima della build.
+
+Conserva una copia offline di `upload-keystore.jks` e di `key.properties`: senza la stessa chiave non potrai più aggiornare l'app. Dalla 1.3.0+5 gli aggiornamenti si installano sopra; chi arriva da 1.2.0 o precedenti deve disinstallare una volta perché quelle build usavano chiavi debug diverse.
+
 Requisiti: Flutter 3.50+ (Dart 3.14), Android SDK per Android, Xcode su macOS per iOS. Il progetto è portrait-only.
 
-- Android: `minSdk 24`, `compileSdk` gestito da Flutter; servono i permessi microfono, posizione, foreground service e notifiche già dichiarati nel manifest. Il backup Android è disabilitato per non esportare sessione e chiavi.
+- Android: `minSdk 24`, `compileSdk 37`, desugaring Java abilitato per le notifiche locali; servono i permessi microfono, posizione, foreground service e notifiche già dichiarati nel manifest. Il traffico in chiaro è disabilitato e il backup Android è spento per non esportare sessione e chiavi.
 - iOS: i permessi (`NSMicrophoneUsageDescription`, `NSLocationWhenInUseUsageDescription`, fotocamera) sono già in `Info.plist`. Per una build di release serve un team di firma; il workflow `mobile-release.yml` produce anche un IPA **non firmato** (`flutter build ios --release --no-codesign`), da firmare con AltStore/Sideloadly.
 - La sirena è `app/assets/audio/siren.wav`; i font sono in `app/assets/fonts`.
 - Gli effetti radio (PTT, roger beep, squelch, cambio canale) sono sintetizzati in `app/lib/services/radio_sfx.dart`: nessun campione audio di terzi, quindi nessun vincolo di licenza.
@@ -178,7 +189,8 @@ Requisiti: Flutter 3.50+ (Dart 3.14), Android SDK per Android, Xcode su macOS pe
 - **Posizione in background**: l'app richiede il permesso "durante l'uso" e aggiorna la mappa mentre è attiva; i sistemi mobili possono sospendere il fix GPS quando l'app è in background. Il SOS acquisisce un fix one-shot al momento dell'invio.
 - **Modalità LAN "stessa WiFi"**: esplicitamente rimandata. Oggi si usa il relay via LAN/Tailscale/HTTPS; non c'è ancora discovery mDNS o PTT diretto peer-to-peer.
 - **Build native e push reali non verificate in questo ambiente**: mancano Android SDK/emulatore, host macOS/Xcode, file Firebase e credenziali APNs. Il codice è analizzato staticamente e il relay è testato end-to-end.
-- **Icona app**: resta l'icona Flutter di default finché non viene aggiunto un asset di launcher branding.
+- **Icona app**: asset originale in `app/assets/branding/app_icon.png`; rigenera le icone Android/iOS con `python3 tools/generate_app_icons.py` (richiede Pillow).
+- **Mappe offline**: le tessere sono in `ApplicationSupport/map_tiles_v3`. Il comando "salva area" scarica al massimo 160 tessere intorno alla vista corrente; la modalità offline non fa richieste di rete e mostra un riquadro segnaposto per le tessere mancanti.
 
 ## Test
 
@@ -192,7 +204,7 @@ flutter analyze
 flutter test
 ```
 
-Il relay ha test end-to-end su pairing, WebSocket, PTT, cifratura e SOS. L'app ha un widget test sul componente PTT. Non sono inclusi test su dispositivo reale, background iOS o consegna FCM, perché richiedono hardware e credenziali.
+Il relay ha test end-to-end su pairing, operatori multi-dispositivo, cancellazione, WebSocket, PTT, cifratura e SOS. L'app ha test su PTT, mixer PCM, cifratura, effetti radio e widget. Non sono inclusi test su dispositivo reale, background iOS o consegna FCM, perché richiedono hardware e credenziali.
 
 ## Struttura
 
@@ -201,7 +213,7 @@ app/
   lib/
     core/          tema, formattazione
     models/        sessione, canali, membri, messaggi, SOS
-    screens/       pairing, radio, canali, mappa, squadra, chat, SOS, impostazioni
+    screens/       pairing, radio, canali, mappa, squadra, chat, SOS, impostazioni, centro notifiche
     services/      relay WS, audio, crypto, posizione, push, background, recorder
     state/         RadioController
     widgets/       componenti tattici

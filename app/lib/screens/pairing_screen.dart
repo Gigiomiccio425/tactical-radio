@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
@@ -19,7 +19,7 @@ class PairingScreen extends StatefulWidget {
 
 class _PairingScreenState extends State<PairingScreen> {
   final TextEditingController _baseUrl = TextEditingController(
-    text: 'http://umbrel.local:3000',
+    text: 'https://umbrel.local:3000',
   );
   final TextEditingController _code = TextEditingController();
   String? _error;
@@ -55,7 +55,9 @@ class _PairingScreenState extends State<PairingScreen> {
 
   Future<void> _scan() async {
     final raw = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const QrScannerScreen(title: 'QR PAIRING')),
+      MaterialPageRoute(
+        builder: (_) => const QrScannerScreen(title: 'QR PAIRING'),
+      ),
     );
     if (raw == null || !mounted) {
       return;
@@ -65,14 +67,15 @@ class _PairingScreenState extends State<PairingScreen> {
       final pairing = payload.pairing;
       if (pairing == null) {
         setState(
-          () => _error =
-              'Questo QR contiene una chiave canale. Prima esegui il pairing con il relay, poi importa la chiave da Canali.',
+          () => _error = 'Questo QR contiene una chiave canale. Prima esegui il pairing con il relay, poi importa la chiave da Canali.',
         );
         return;
       }
       if (pairing.expiresAt != null &&
           pairing.expiresAt!.isBefore(DateTime.now())) {
-        setState(() => _error = 'QR scaduto. Generane uno nuovo dalla console /admin.');
+        setState(
+          () => _error = 'QR scaduto. Generane uno nuovo dalla console /admin.',
+        );
         return;
       }
       setState(() {
@@ -99,16 +102,17 @@ class _PairingScreenState extends State<PairingScreen> {
             Row(
               children: [
                 Container(
-                  width: 46,
-                  height: 46,
+                  width: 50,
+                  height: 50,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: TacColors.primary.withValues(alpha: 0.45)),
-                  ),
-                  child: const Icon(
-                    Icons.settings_input_antenna_rounded,
-                    color: TacColors.primary,
-                    size: 24,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: TacColors.primary.withValues(alpha: 0.45),
+                    ),
+                    image: const DecorationImage(
+                      image: AssetImage('assets/branding/app_icon.png'),
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -127,22 +131,22 @@ class _PairingScreenState extends State<PairingScreen> {
                 ),
                 const Spacer(),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     border: Border.all(color: TacColors.line),
                   ),
                   child: Text(
-                    'v1.0',
+                    'v1.3',
                     style: TacType.mono(size: 8, color: TacColors.dim),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 36),
-            Text(
-              'COLLEGA',
-              style: TacType.display(size: 46, letterSpacing: 3),
-            ),
+            Text('COLLEGA', style: TacType.display(size: 46, letterSpacing: 3)),
             Text(
               'IL TUO TEAM',
               style: TacType.display(
@@ -154,7 +158,11 @@ class _PairingScreenState extends State<PairingScreen> {
             const SizedBox(height: 10),
             Text(
               'Un relay Umbrel privato, canali cifrati e una rete tattica sempre in ascolto. Esegui il pairing creato dal comando.',
-              style: TacType.body(size: 13, color: TacColors.muted, height: 1.55),
+              style: TacType.body(
+                size: 13,
+                color: TacColors.muted,
+                height: 1.55,
+              ),
             ),
             const SizedBox(height: 26),
             TacticalCard(
@@ -193,7 +201,10 @@ class _PairingScreenState extends State<PairingScreen> {
                             const SizedBox(height: 3),
                             Text(
                               'Console relay → /admin → Nuovo pairing',
-                              style: TacType.body(size: 11.5, color: TacColors.dim),
+                              style: TacType.body(
+                                size: 11.5,
+                                color: TacColors.dim,
+                              ),
                             ),
                           ],
                         ),
@@ -230,8 +241,8 @@ class _PairingScreenState extends State<PairingScreen> {
                     enableSuggestions: false,
                     style: TacType.mono(size: 12.5),
                     decoration: const InputDecoration(
-                      labelText: 'INDIRIZZO RELAY',
-                      hintText: 'http://100.x.x.x:3000',
+                      labelText: 'INDIRIZZO RELAY · HTTPS',
+                      hintText: 'https://100.x.x.x:3000',
                       prefixIcon: Icon(
                         Icons.dns_outlined,
                         size: 18,
@@ -266,7 +277,9 @@ class _PairingScreenState extends State<PairingScreen> {
                   ),
                   const SizedBox(height: 14),
                   TacticalButton(
-                    label: controller.pairing ? 'Connessione…' : 'Collega al relay',
+                    label: controller.pairing
+                        ? 'Connessione…'
+                        : 'Collega al relay',
                     icon: Icons.link_rounded,
                     expand: true,
                     onPressed: controller.pairing ? null : _pair,
@@ -278,7 +291,9 @@ class _PairingScreenState extends State<PairingScreen> {
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: TacColors.red.withValues(alpha: 0.07),
-                        border: Border.all(color: TacColors.red.withValues(alpha: 0.4)),
+                        border: Border.all(
+                          color: TacColors.red.withValues(alpha: 0.4),
+                        ),
                       ),
                       child: Text(
                         error,
@@ -310,12 +325,20 @@ class _PairingScreenState extends State<PairingScreen> {
             const SizedBox(height: 18),
             Row(
               children: [
-                const Icon(Icons.verified_user_outlined, size: 14, color: TacColors.primaryDim),
+                const Icon(
+                  Icons.verified_user_outlined,
+                  size: 14,
+                  color: TacColors.primaryDim,
+                ),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'Audio e messaggi sono cifrati AES-256-GCM sul dispositivo. Il relay non possiede le chiavi dei canali.',
-                    style: TacType.body(size: 10.5, color: TacColors.dim, height: 1.5),
+                    'Collegamento solo HTTPS/WSS. Audio e messaggi sono cifrati AES-256-GCM sul dispositivo: il relay non possiede le chiavi dei canali.',
+                    style: TacType.body(
+                      size: 10.5,
+                      color: TacColors.dim,
+                      height: 1.5,
+                    ),
                   ),
                 ),
               ],
@@ -368,7 +391,11 @@ class _Step extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   text,
-                  style: TacType.body(size: 11.5, color: TacColors.dim, height: 1.45),
+                  style: TacType.body(
+                    size: 11.5,
+                    color: TacColors.dim,
+                    height: 1.45,
+                  ),
                 ),
               ],
             ),

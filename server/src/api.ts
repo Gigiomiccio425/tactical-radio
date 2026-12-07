@@ -99,11 +99,34 @@ export function createApiRouter({ store, config, hub }: ApiContext): Router {
       res.status(404).json({ error: 'invalid_code' });
       return;
     }
-    if (store.callsignExists(pairing.callsign)) {
-      res.status(409).json({ error: 'callsign_taken' });
+    // Un QR può essere emesso per un operatore esistente (nuovo dispositivo
+    // dello stesso nominativo) oppure per un operatore appena creato.
+    // Se l'operatore del QR è stato eliminato, il codice non deve resuscitarlo.
+    let operator = pairing.operatorId
+      ? store.findOperator(pairing.operatorId)
+      : store.findOperatorByCallsign(pairing.callsign);
+    if (pairing.operatorId && !operator) {
+      res.status(404).json({ error: 'invalid_code' });
       return;
     }
-    const device = store.createDevice(pairing.callsign, pairing.role);
+    if (!operator) {
+      try {
+        operator = store.createOperator(pairing.callsign, pairing.role);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'callsign_taken') {
+          operator = store.findOperatorByCallsign(pairing.callsign);
+        }
+        if (!operator) {
+          res.status(409).json({ error: 'callsign_taken' });
+          return;
+        }
+      }
+    }
+    const device = store.createDeviceForOperator(
+      operator.id,
+      pairing.deviceName ?? parsed.data.deviceName ?? `Dispositivo ${operator.callsign}`,
+      parsed.data.platform,
+    );
     store.attachPairingDevice(pairing.code, device.id);
     const token = signDeviceToken(
       store.metaData.secret,

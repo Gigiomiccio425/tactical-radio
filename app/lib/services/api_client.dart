@@ -8,19 +8,33 @@ import '../models/session.dart';
 import '../models/sos_event.dart';
 import '../models/tactical_channel.dart';
 
+/// Normalizza l'indirizzo del relay e forza sempre HTTPS.
+///
+/// Il relay può stare dietro un proxy TLS (Umbrel, Tailscale, Caddy) oppure
+/// terminare lui stesso TLS con TLS_CERT_FILE/TLS_KEY_FILE. In nessun caso
+/// l'app accetta una sessione in chiaro.
 String normalizeBaseUrl(String input) {
   var value = input.trim();
   if (value.isEmpty) {
     throw const FormatException('Inserisci l\'indirizzo del relay.');
   }
   if (!value.contains('://')) {
-    value = 'http://$value';
+    value = 'https://$value';
   }
-  final uri = Uri.tryParse(value);
+  var uri = Uri.tryParse(value);
   if (uri == null || uri.host.isEmpty) {
     throw const FormatException('Indirizzo del relay non valido.');
   }
-  var normalized = uri.toString();
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme == 'ws' || scheme == 'wss') {
+    uri = uri.replace(scheme: 'https');
+  } else if (scheme != 'http' && scheme != 'https') {
+    throw const FormatException('Il relay deve usare HTTPS.');
+  }
+  if (uri.scheme != 'https') {
+    uri = uri.replace(scheme: 'https');
+  }
+  var normalized = uri.toString().split('?').first.split('#').first;
   while (normalized.endsWith('/')) {
     normalized = normalized.substring(0, normalized.length - 1);
   }
@@ -60,7 +74,10 @@ String humanizeApiError(Object error) {
     return error.message;
   }
   if (error is http.ClientException) {
-    return 'Relay non raggiungibile. Controlla Tailscale e l\'indirizzo.';
+    return 'Relay non raggiungibile in HTTPS. Controlla Tailscale, il certificato e l\'indirizzo.';
+  }
+  if (error is HandshakeException) {
+    return 'Certificato TLS non valido. Usa un certificato attendibile per il relay.';
   }
   return 'Operazione non riuscita: $error';
 }
@@ -80,7 +97,8 @@ class PairResult {
 }
 
 class ApiClient {
-  ApiClient({required String baseUrl, this.token}) : baseUrl = normalizeBaseUrl(baseUrl);
+  ApiClient({required String baseUrl, this.token})
+    : baseUrl = normalizeBaseUrl(baseUrl);
 
   final String baseUrl;
   String? token;
@@ -88,9 +106,9 @@ class ApiClient {
   static const _timeout = Duration(seconds: 15);
 
   Map<String, String> get _headers => {
-        'content-type': 'application/json',
-        if (token != null && token!.isNotEmpty) 'authorization': 'Bearer $token',
-      };
+    'content-type': 'application/json',
+    if (token != null && token!.isNotEmpty) 'authorization': 'Bearer $token',
+  };
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
@@ -113,7 +131,9 @@ class ApiClient {
     final serverJson = json['server'] as Map<String, dynamic>? ?? const {};
     return PairResult(
       token: (json['token'] ?? '').toString(),
-      device: DeviceProfile.fromJson(json['device'] as Map<String, dynamic>? ?? const {}),
+      device: DeviceProfile.fromJson(
+        json['device'] as Map<String, dynamic>? ?? const {},
+      ),
       server: ServerEndpoint.fromJson(serverJson, baseUrl: baseUrl),
       channels: (json['channels'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
@@ -123,7 +143,9 @@ class ApiClient {
   }
 
   Future<List<TacticalChannel>> fetchChannels() async {
-    final response = await http.get(_uri('/api/channels'), headers: _headers).timeout(_timeout);
+    final response = await http
+        .get(_uri('/api/channels'), headers: _headers)
+        .timeout(_timeout);
     final json = _decode(response);
     return (json['channels'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
@@ -154,7 +176,9 @@ class ApiClient {
         )
         .timeout(_timeout);
     final json = _decode(response);
-    return TacticalChannel.fromJson(json['channel'] as Map<String, dynamic>? ?? const {});
+    return TacticalChannel.fromJson(
+      json['channel'] as Map<String, dynamic>? ?? const {},
+    );
   }
 
   Future<void> registerPushToken({
@@ -185,12 +209,15 @@ class ApiClient {
             if (lat != null) 'lat': lat,
             if (lng != null) 'lng': lng,
             if (accuracy != null) 'accuracy': accuracy,
-            if (message != null && message.trim().isNotEmpty) 'message': message.trim(),
+            if (message != null && message.trim().isNotEmpty)
+              'message': message.trim(),
           }),
         )
         .timeout(_timeout);
     final json = _decode(response);
-    return SosEvent.fromJson(json['event'] as Map<String, dynamic>? ?? const {});
+    return SosEvent.fromJson(
+      json['event'] as Map<String, dynamic>? ?? const {},
+    );
   }
 
   Map<String, dynamic> _decode(http.Response response) {
@@ -206,7 +233,10 @@ class ApiClient {
       }
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException(response.statusCode, (json?['error'] ?? 'http_error').toString());
+      throw ApiException(
+        response.statusCode,
+        (json?['error'] ?? 'http_error').toString(),
+      );
     }
     if (json == null) {
       throw const FormatException('Risposta del relay non valida.');

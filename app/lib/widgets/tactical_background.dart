@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 
@@ -29,13 +29,33 @@ class _GridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final gridPaint = Paint()
-      ..color = TacColors.primary.withValues(alpha: 0.026)
+      ..color = TacColors.primary.withValues(alpha: 0.024)
       ..strokeWidth = 0.6;
-    for (var x = 0.0; x < size.width; x += 48) {
+    for (var x = 0.0; x < size.width; x += 40) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
     }
-    for (var y = 0.0; y < size.height; y += 48) {
+    for (var y = 0.0; y < size.height; y += 40) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    // Griglia maggiore ogni 5 celle: fa sembrare il fondo una mappa di sala
+    // operativa invece di un gradiente generico.
+    final major = Paint()
+      ..color = TacColors.primary.withValues(alpha: 0.05)
+      ..strokeWidth = 0.8;
+    for (var x = 0.0; x < size.width; x += 200) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), major);
+    }
+    for (var y = 0.0; y < size.height; y += 200) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), major);
+    }
+
+    // Scanline sottili, appena percettibili.
+    final scan = Paint()
+      ..color = Colors.black.withValues(alpha: 0.12)
+      ..strokeWidth = 1;
+    for (var y = 0.0; y < size.height; y += 4) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), scan);
     }
 
     final glowPaint = Paint()
@@ -65,6 +85,15 @@ class _GridPainter extends CustomPainter {
         ),
       );
     canvas.drawRect(Offset.zero & size, bottomGlow);
+
+    // Vignettatura: bordi più scuri, centro leggibile.
+    final vignette = Paint()
+      ..shader = const RadialGradient(
+        radius: 0.95,
+        colors: [Colors.transparent, Color(0x99000000)],
+        stops: [0.55, 1],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, vignette);
   }
 
   @override

@@ -5,6 +5,7 @@ import { safeTokenEqual } from './auth';
 import { RELAY_VERSION, type RelayConfig } from './config';
 import type { RelayHub } from './hub';
 import type { JsonStore } from './store';
+import type { Operator } from './types';
 
 type RuntimeConfig = RelayConfig & { adminToken: string };
 
@@ -15,15 +16,78 @@ const callsignSchema = z
   .max(24)
   .regex(/^[A-Za-z0-9][A-Za-z0-9 _-]*$/, 'nominativo non valido');
 
-const pairingSchema = z.object({
+const operatorSchema = z.object({
   callsign: callsignSchema,
   role: z.enum(['operator', 'commander']),
+  channels: z.array(z.string().trim().min(1).max(64)).max(24).optional(),
+  notes: z.string().trim().max(240).optional(),
+});
+
+const operatorPatchSchema = operatorSchema.partial();
+
+const devicePairingSchema = z.object({
+  deviceName: z.string().trim().max(80).optional(),
 });
 
 const channelSchema = z.object({
   name: z.string().trim().min(2).max(24),
   frequency: z.string().trim().min(3).max(24),
 });
+
+async function pairingPayload(
+  req: Request,
+  store: JsonStore,
+  config: RuntimeConfig,
+  operator: Operator,
+  deviceName?: string,
+): Promise<{
+  code: string;
+  callsign: string;
+  role: string;
+  expiresAt: string;
+  baseUrl: string;
+  payload: string;
+  qrDataUrl: string;
+  operatorId: string;
+  deviceName: string | null;
+}> {
+  const pairing = store.createPairingCode(
+    operator.callsign,
+    operator.role,
+    config.pairingTtlMinutes * 60 * 1000,
+    { operatorId: operator.id, ...(deviceName ? { deviceName } : {}) },
+  );
+  const host = req.get('host') ?? 'localhost';
+  const baseUrl = config.publicBaseUrl ?? `${req.protocol}://${host}`;
+  const payload = JSON.stringify({
+    v: 1,
+    kind: 'tactical-radio-pair',
+    baseUrl,
+    code: pairing.code,
+    server: config.serverName,
+    expiresAt: pairing.expiresAt,
+    operatorId: operator.id,
+    callsign: operator.callsign,
+    deviceName: pairing.deviceName ?? null,
+  });
+  const qrDataUrl = await QRCode.toDataURL(payload, {
+    errorCorrectionLevel: 'M',
+    margin: 2,
+    width: 420,
+    color: { dark: '#07110a', light: '#f4fff7' },
+  });
+  return {
+    code: pairing.code,
+    callsign: pairing.callsign,
+    role: pairing.role,
+    expiresAt: pairing.expiresAt,
+    baseUrl,
+    payload,
+    qrDataUrl,
+    operatorId: operator.id,
+    deviceName: pairing.deviceName ?? null,
+  };
+}
 
 export function createAdminRouter(
   store: JsonStore,
@@ -47,21 +111,51 @@ export function createAdminRouter(
   router.use(adminAuth);
 
   router.get('/overview', (_req, res) => {
+    const devices = store.listDevices();
     const channels = store.listChannels().map((channel) => ({
       ...channel,
-      memberCount: store
-        .listDevices()
-        .filter((device) => device.channels.includes(channel.id)).length,
+      memberCount: store.operatorsOfChannel(channel.id).length,
+      deviceCount: devices.filter((device) => device.channels.includes(channel.id)).length,
     }));
+    const operators = store.listOperators().map((operator) => {
+      const owned = devices.filter((device) => device.operatorId === operator.id);
+      return {
+        ...operator,
+        online: owned.some((device) => hub.isOnline(device.id)),
+        onlineCount: owned.filter((device) => hub.isOnline(device.id)).length,
+        deviceCount: owned.length,
+        lastSeenAt:
+          owned
+            .map((device) => device.lastSeenAt)
+            .filter((value): value is string => Boolean(value))
+            .sort()
+            .at(-1) ?? null,
+        devices: owned.map((device) => ({
+          id: device.id,
+          name: device.name,
+          callsign: device.callsign,
+          platform: device.pushPlatform ?? null,
+          online: hub.isOnline(device.id),
+          lastSeenAt: device.lastSeenAt ?? null,
+          location: device.lastLocation ?? null,
+          revoked: device.revoked,
+        })),
+      };
+    });
     res.json({
       server: {
         name: config.serverName,
         version: RELAY_VERSION,
         uptime: Math.round(process.uptime()),
+        tls: Boolean(config.tlsCertFile && config.tlsKeyFile),
+        publicBaseUrl: config.publicBaseUrl ?? null,
       },
       pushEnabled,
-      devices: store.listDevices().map((device) => ({
+      operators,
+      devices: devices.map((device) => ({
         id: device.id,
+        operatorId: device.operatorId,
+        name: device.name,
         callsign: device.callsign,
         role: device.role,
         online: hub.isOnline(device.id),
@@ -70,13 +164,116 @@ export function createAdminRouter(
         revoked: device.revoked,
       })),
       channels,
-      onlineCount: hub.onlineCount(),
+      onlineCount: operators.filter((operator) => operator.online).length,
       activeSos: store.activeSos(),
     });
   });
 
-  router.post('/pairing', (req, res) => {
-    const parsed = pairingSchema.safeParse(req.body);
+  router.post('/operators', (req, res) => {
+    const parsed = operatorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    try {
+      const operator = store.createOperator(
+        parsed.data.callsign,
+        parsed.data.role,
+        parsed.data.channels,
+      );
+      if (parsed.data.notes) {
+        store.updateOperator(operator.id, { notes: parsed.data.notes });
+      }
+      res.status(201).json({ operator: store.findOperator(operator.id) ?? operator });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'callsign_taken') {
+        res.status(409).json({ error: 'callsign_taken' });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  router.patch('/operators/:id', (req, res) => {
+    const operatorId = req.params.id;
+    if (!operatorId) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const parsed = operatorPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    if (!store.findOperator(operatorId)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    try {
+      const operator = store.updateOperator(operatorId, parsed.data);
+      if (!operator) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      // Il cambio di canali deve raggiungere subito i dispositivi connessi.
+      hub.refreshPresence();
+      res.json({ operator });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'callsign_taken') {
+        res.status(409).json({ error: 'callsign_taken' });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  router.delete('/operators/:id', (req, res) => {
+    const operatorId = req.params.id;
+    if (!operatorId) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const operator = store.findOperator(operatorId);
+    if (!operator) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const devices = store.devicesOfOperator(operatorId);
+    if (!store.deleteOperator(operatorId)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    for (const device of devices) {
+      hub.disconnectDevice(device.id);
+    }
+    res.json({ ok: true, removedDevices: devices.length });
+  });
+
+  router.post('/operators/:id/pairing', async (req, res) => {
+    const operatorId = req.params.id;
+    if (!operatorId) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const operator = store.findOperator(operatorId);
+    if (!operator) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const parsed = devicePairingSchema.safeParse(req.body ?? {});
+    const deviceName = parsed.success ? parsed.data.deviceName : undefined;
+    try {
+      const data = await pairingPayload(req, store, config, operator, deviceName);
+      res.json(data);
+    } catch (error) {
+      console.error('[admin] generazione QR fallita:', error);
+      res.status(500).json({ error: 'qr_failed' });
+    }
+  });
+
+  // Compatibilità: crea un nuovo operatore e il suo primo QR in un colpo solo.
+  router.post('/pairing', async (req, res) => {
+    const parsed = operatorSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'bad_request' });
       return;
@@ -85,43 +282,22 @@ export function createAdminRouter(
       res.status(409).json({ error: 'callsign_taken' });
       return;
     }
-    const pairing = store.createPairingCode(
-      parsed.data.callsign,
-      parsed.data.role,
-      config.pairingTtlMinutes * 60 * 1000,
-    );
-    const host = req.get('host') ?? 'localhost';
-    const baseUrl = config.publicBaseUrl ?? `${req.protocol}://${host}`;
-    const payload = JSON.stringify({
-      v: 1,
-      kind: 'tactical-radio-pair',
-      baseUrl,
-      code: pairing.code,
-      server: config.serverName,
-      expiresAt: pairing.expiresAt,
-    });
-
-    QRCode.toDataURL(payload, {
-      errorCorrectionLevel: 'M',
-      margin: 2,
-      width: 420,
-      color: { dark: '#07110a', light: '#f4fff7' },
-    })
-      .then((qrDataUrl) => {
-        res.json({
-          code: pairing.code,
-          callsign: pairing.callsign,
-          role: pairing.role,
-          expiresAt: pairing.expiresAt,
-          baseUrl,
-          payload,
-          qrDataUrl,
-        });
-      })
-      .catch((error: unknown) => {
-        console.error('[admin] generazione QR fallita:', error);
-        res.status(500).json({ error: 'qr_failed' });
-      });
+    try {
+      const operator = store.createOperator(
+        parsed.data.callsign,
+        parsed.data.role,
+        parsed.data.channels,
+      );
+      const data = await pairingPayload(req, store, config, operator);
+      res.json(data);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'callsign_taken') {
+        res.status(409).json({ error: 'callsign_taken' });
+        return;
+      }
+      console.error('[admin] generazione QR fallita:', error);
+      res.status(500).json({ error: 'qr_failed' });
+    }
   });
 
   router.post('/devices/:id/revoke', (req, res) => {
@@ -136,6 +312,22 @@ export function createAdminRouter(
       return;
     }
     hub.disconnectDevice(device.id);
+    res.json({ ok: true });
+  });
+
+  router.delete('/devices/:id', (req, res) => {
+    const deviceId = req.params.id;
+    if (!deviceId) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const device = store.findDevice(deviceId);
+    if (!device) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    store.deleteDevice(deviceId);
+    hub.disconnectDevice(deviceId);
     res.json({ ok: true });
   });
 

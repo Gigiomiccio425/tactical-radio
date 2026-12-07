@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 
@@ -30,6 +30,12 @@ class TacHeader extends StatelessWidget {
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             ),
+          Container(
+            width: 3,
+            height: 30,
+            margin: const EdgeInsets.only(right: 10),
+            color: TacColors.primaryDim,
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

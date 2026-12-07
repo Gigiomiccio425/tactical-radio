@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Colori "stile team" per i canali: ogni canale ha un colore stabile che
 /// identifica il gruppo di operatori in mappa, nella lista canali e nel widget

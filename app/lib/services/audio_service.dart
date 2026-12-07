@@ -26,6 +26,9 @@ class AudioService {
   bool _initialized = false;
   bool _capturing = false;
   bool _sirenLoaded = false;
+  bool _muted = false;
+  double _volume = 1;
+  double _squelch = 0;
 
   Future<void> init() async {
     if (_initialized) {
@@ -62,6 +65,18 @@ class AudioService {
     FlutterPcmSound.start();
     _initialized = true;
   }
+
+  /// Applica subito i controlli del frontale radio: mute, volume e squelch.
+  void configureOutput({bool? muted, double? volume, double? squelch}) {
+    _muted = muted ?? _muted;
+    _volume = (volume ?? _volume).clamp(0.0, 1.0);
+    _squelch = (squelch ?? _squelch).clamp(0.0, 1.0);
+    if (_muted) {
+      _sources.clear();
+    }
+  }
+
+  bool get muted => _muted;
 
   Future<bool> ensureMicPermission() async {
     try {
@@ -132,7 +147,7 @@ class AudioService {
   /// Riproduce un effetto radio (sidetone PTT, roger beep, chirp canale).
   /// I toni sono brevi e vengono accodati direttamente al motore PCM.
   Future<void> playSfx(RadioSfx effect) async {
-    if (!_initialized) {
+    if (!_initialized || _muted) {
       return;
     }
     final pcm = RadioSfxSynth.build(effect);
@@ -150,7 +165,12 @@ class AudioService {
   /// mixer li somma a intervalli di 40 ms, così più persone possono parlare
   /// contemporaneamente senza che un flusso cancelli l'altro.
   void enqueuePlayback(Uint8List pcm, {String source = 'remote'}) {
-    if (pcm.isEmpty) {
+    if (pcm.isEmpty || _muted) {
+      return;
+    }
+    // Squelch: sotto la soglia il frame è rumore di fondo e non si apre
+    // l'altoparlante. Lo squelch a 0 lascia passare tutto (monitor aperto).
+    if (_squelch > 0 && estimateLevel(pcm) < _squelch) {
       return;
     }
     final buffer = _sources.putIfAbsent(source, _MixSource.new);
@@ -198,11 +218,32 @@ class AudioService {
     if (frames.isEmpty) {
       return;
     }
-    unawaited(_feedMixed(PcmMixer.mix(frames, frameBytes: frameBytes)));
+    unawaited(
+      _feedMixed(_applyGain(PcmMixer.mix(frames, frameBytes: frameBytes))),
+    );
+  }
+
+  Uint8List _applyGain(Uint8List pcm) {
+    if (_volume >= 0.999 || pcm.isEmpty) {
+      return pcm;
+    }
+    final data = ByteData.sublistView(pcm);
+    final out = Uint8List(pcm.length);
+    final outData = ByteData.sublistView(out);
+    final count = pcm.length ~/ 2;
+    for (var i = 0; i < count; i++) {
+      final sample = (data.getInt16(i * 2, Endian.little) * _volume).round();
+      outData.setInt16(
+        i * 2,
+        sample.clamp(-32768, 32767),
+        Endian.little,
+      );
+    }
+    return out;
   }
 
   Future<void> _feedMixed(Uint8List pcm) async {
-    if (!_initialized || pcm.isEmpty) {
+    if (!_initialized || pcm.isEmpty || _muted) {
       return;
     }
     try {

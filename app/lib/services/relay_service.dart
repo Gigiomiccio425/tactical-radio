@@ -22,12 +22,14 @@ class RelayService {
   int _attempt = 0;
   bool _manualClose = false;
   bool _disposed = false;
+  DateTime? _lastInboundAt;
   RelayConnectionState _state = RelayConnectionState.disconnected;
 
   Stream<Map<String, dynamic>> get events => _events.stream;
   Stream<RelayConnectionState> get states => _states.stream;
   RelayConnectionState get state => _state;
   bool get isConnected => _state == RelayConnectionState.connected;
+  int get attempt => _attempt;
 
   Future<void> connect({required String baseUrl, required String token}) async {
     if (_disposed) {
@@ -41,6 +43,20 @@ class RelayService {
     _baseUrl = baseUrl;
     _token = token;
     _manualClose = false;
+    _attempt = 0;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    await _closeSocket();
+    await _open();
+  }
+
+  /// Riconnessione immediata (rientro in foreground, tap su "Riprova").
+  Future<void> reconnectNow() async {
+    if (_disposed || _manualClose) {
+      return;
+    }
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _attempt = 0;
     await _closeSocket();
     await _open();
@@ -85,12 +101,15 @@ class RelayService {
       return;
     }
     _setState(
-      _attempt == 0 ? RelayConnectionState.connecting : RelayConnectionState.reconnecting,
+      _attempt == 0
+          ? RelayConnectionState.connecting
+          : RelayConnectionState.reconnecting,
     );
     try {
       final channel = WebSocketChannel.connect(_wsUri(baseUrl));
       _channel = channel;
       await channel.ready.timeout(const Duration(seconds: 12));
+      _lastInboundAt = DateTime.now();
       _subscription = channel.stream.listen(
         _onData,
         onError: _onSocketError,
@@ -100,10 +119,7 @@ class RelayService {
       channel.sink.add(jsonEncode({'type': 'auth', 'token': token}));
       _attempt = 0;
       _setState(RelayConnectionState.connected);
-      _pingTimer?.cancel();
-      _pingTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        send({'type': 'ping', 'at': DateTime.now().millisecondsSinceEpoch});
-      });
+      _startHeartbeat();
     } catch (error) {
       debugPrint('Connessione relay fallita: $error');
       await _closeSocket();
@@ -111,10 +127,28 @@ class RelayService {
     }
   }
 
+  /// Il WebSocket può restare "aperto" su una rete mobile che ha perso la
+  /// portante. Un ping ogni 12 s e un watchdog a 40 s rilevano il silenzio e
+  /// riaprono subito la connessione, così la radio torna in ascolto.
+  void _startHeartbeat() {
+    _pingTimer?.cancel();
+    _pingTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+      final last = _lastInboundAt;
+      if (last != null &&
+          DateTime.now().difference(last) > const Duration(seconds: 40)) {
+        debugPrint('Relay silenzioso: riconnessione forzata');
+        unawaited(_closeSocket().then((_) => _scheduleReconnect(immediate: true)));
+        return;
+      }
+      send({'type': 'ping', 'at': DateTime.now().millisecondsSinceEpoch});
+    });
+  }
+
   void _onData(dynamic data) {
     if (data is! String) {
       return;
     }
+    _lastInboundAt = DateTime.now();
     try {
       final decoded = jsonDecode(data);
       if (decoded is Map<String, dynamic>) {
@@ -132,14 +166,16 @@ class RelayService {
   }
 
   void _onSocketDone() {
-    unawaited(_closeSocket().then((_) {
-      if (!_manualClose && !_disposed) {
-        _scheduleReconnect();
-      }
-    }));
+    unawaited(
+      _closeSocket().then((_) {
+        if (!_manualClose && !_disposed) {
+          _scheduleReconnect();
+        }
+      }),
+    );
   }
 
-  void _scheduleReconnect() {
+  void _scheduleReconnect({bool immediate = false}) {
     if (_manualClose || _disposed) {
       _setState(RelayConnectionState.disconnected);
       return;
@@ -148,7 +184,7 @@ class RelayService {
       return;
     }
     _attempt += 1;
-    final seconds = min(30, 1 << min(_attempt, 5));
+    final seconds = immediate ? 0 : min(15, 1 << min(_attempt, 4));
     _setState(RelayConnectionState.reconnecting);
     _reconnectTimer = Timer(Duration(seconds: seconds), () {
       if (!_manualClose && !_disposed) {
@@ -192,10 +228,12 @@ class RelayService {
     if (path.endsWith('/')) {
       path = path.substring(0, path.length - 1);
     }
+    // Il relay è sempre HTTPS: il canale WebSocket è quindi sempre WSS.
     return uri.replace(
-      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+      scheme: 'wss',
       path: '$path/ws',
       query: '',
+      fragment: '',
     );
   }
 }

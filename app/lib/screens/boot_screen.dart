@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
@@ -85,7 +85,7 @@ class BootScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'v1.2.0 · SELF-HOSTED',
+                    'v1.3.0 · SELF-HOSTED',
                     style: TacType.mono(
                       size: 8,
                       color: TacColors.dim,

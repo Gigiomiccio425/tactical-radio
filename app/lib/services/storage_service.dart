@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/app_settings.dart';
+import '../models/radio_notice.dart';
 import '../models/session.dart';
 
 class StorageService {
@@ -11,6 +12,7 @@ class StorageService {
   static const _sessionKey = 'tactical.session';
   static const _channelKeyPrefix = 'tactical.channelKey.';
   static const _settingsKey = 'tactical.settings';
+  static const _noticesKey = 'tactical.notices';
 
   Future<Session?> loadSession() async {
     final raw = await _secure.read(key: _sessionKey);
@@ -73,5 +75,34 @@ class StorageService {
   Future<void> saveSettings(AppSettings settings) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_settingsKey, jsonEncode(settings.toJson()));
+  }
+
+  Future<List<RadioNotice>> loadNotices() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_noticesKey);
+    if (raw == null || raw.isEmpty) {
+      return const [];
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        return const [];
+      }
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(RadioNotice.fromJson)
+          .where((notice) => notice.id.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveNotices(List<RadioNotice> notices) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _noticesKey,
+      jsonEncode(notices.map((notice) => notice.toJson()).toList()),
+    );
   }
 }

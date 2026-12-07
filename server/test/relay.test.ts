@@ -139,6 +139,17 @@ async function createPairing(callsign: string, role = 'operator'): Promise<any> 
   return adminPost('/api/admin/pairing', { callsign, role });
 }
 
+async function adminDelete(path: string): Promise<any> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: 'DELETE',
+    headers: { 'x-admin-token': ADMIN_TOKEN },
+  });
+  if (!response.ok) {
+    throw new Error(`admin ${path} failed: ${response.status} ${await response.text()}`);
+  }
+  return response.json();
+}
+
 async function pairDevice(code: string): Promise<any> {
   const response = await fetch(`${baseUrl}/api/pair`, {
     method: 'POST',
@@ -348,6 +359,87 @@ describe('relay tattico', () => {
     charlie.client.send({ type: 'sos_resolve', sosId: sos.event.id });
     const resolved = await bravo.client.next('sos_resolved');
     expect(resolved.sosId).toBe(sos.event.id);
+  });
+
+  it('gestisce più dispositivi per operatore, QR dedicati e cancellazione', async () => {
+    const first = await createPairing('MULTI-OP');
+    const firstDevice = await pairDevice(first.code);
+    const overview = await adminGet('/api/admin/overview');
+    const operator = overview.operators.find((entry: any) => entry.callsign === 'MULTI-OP');
+    expect(operator).toBeTruthy();
+    expect(operator.deviceCount).toBe(1);
+
+    const second = await adminPost(
+      `/api/admin/operators/${operator.id}/pairing`,
+      { deviceName: 'Tablet di squadra' },
+    );
+    expect(second.deviceName).toBe('Tablet di squadra');
+    expect(second.operatorId).toBe(operator.id);
+    const secondDevice = await pairDevice(second.code);
+    expect(secondDevice.device.callsign).toBe('MULTI-OP');
+    expect(secondDevice.device.operatorId).toBe(operator.id);
+    expect(secondDevice.device.name).toBe('Tablet di squadra');
+
+    // I canali sono dell'operatore: entrambi i dispositivi li condividono.
+    const channel = await adminPost('/api/admin/channels', {
+      name: 'MULTI-CH',
+      frequency: '446.100',
+    });
+    const updated = await fetch(`${baseUrl}/api/admin/operators/${operator.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-admin-token': ADMIN_TOKEN,
+      },
+      body: JSON.stringify({
+        channels: ['alpha', channel.channel.id],
+        notes: 'Squadra MULTI',
+      }),
+    });
+    expect(updated.status).toBe(200);
+    const fresh = await adminGet('/api/admin/overview');
+    const freshOperator = fresh.operators.find((entry: any) => entry.id === operator.id);
+    expect(freshOperator.channels).toContain(channel.channel.id);
+    expect(freshOperator.notes).toBe('Squadra MULTI');
+    expect(
+      fresh.operators
+        .find((entry: any) => entry.id === operator.id)
+        .devices.every((device: any) => device.name),
+    ).toBe(true);
+
+    await adminDelete(`/api/admin/devices/${secondDevice.device.id}`);
+    const afterDevice = await adminGet('/api/admin/overview');
+    expect(
+      afterDevice.operators
+        .find((entry: any) => entry.id === operator.id)
+        .deviceCount,
+    ).toBe(1);
+    expect(
+      afterDevice.devices.some((device: any) => device.id === firstDevice.device.id),
+    ).toBe(true);
+
+    // Un QR emesso prima della cancellazione non deve resuscitare l'operatore.
+    const stalePairing = await adminPost(
+      `/api/admin/operators/${operator.id}/pairing`,
+      { deviceName: 'Dispositivo fantasma' },
+    );
+    await adminDelete(`/api/admin/operators/${operator.id}`);
+    const afterOperator = await adminGet('/api/admin/overview');
+    expect(afterOperator.operators.some((entry: any) => entry.id === operator.id)).toBe(false);
+    expect(
+      afterOperator.devices.some((device: any) => device.operatorId === operator.id),
+    ).toBe(false);
+
+    const staleResponse = await fetch(`${baseUrl}/api/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: stalePairing.code, deviceName: 'fantasma' }),
+    });
+    expect(staleResponse.status).toBe(404);
+    const afterStale = await adminGet('/api/admin/overview');
+    expect(
+      afterStale.operators.some((entry: any) => entry.callsign === 'MULTI-OP'),
+    ).toBe(false);
   });
 
   it('un errore in un handler non abbatte il relay', async () => {

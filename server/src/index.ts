@@ -1,5 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import { join } from 'node:path';
 import { createAdminRouter } from './admin';
 import { ADMIN_HTML } from './admin-page';
@@ -15,7 +17,7 @@ export interface CreateRelayOptions extends Partial<RelayConfig> {}
 
 export interface RelayInstance {
   app: express.Express;
-  server: http.Server;
+  server: http.Server | https.Server;
   store: JsonStore;
   hub: RelayHub;
   push: PushService;
@@ -42,10 +44,16 @@ export async function createRelay(
     app.set('trust proxy', 1);
   }
   app.use(express.json({ limit: '256kb' }));
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (req.secure || req.header('x-forwarded-proto') === 'https') {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains',
+      );
+    }
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
@@ -53,7 +61,26 @@ export async function createRelay(
     next();
   });
 
-  const server = http.createServer(app);
+  let tlsEnabled = false;
+  let server: http.Server | https.Server;
+  if (config.tlsCertFile && config.tlsKeyFile) {
+    server = https.createServer(
+      {
+        cert: readFileSync(config.tlsCertFile),
+        key: readFileSync(config.tlsKeyFile),
+        minVersion: 'TLSv1.2',
+      },
+      app,
+    );
+    tlsEnabled = true;
+  } else {
+    if (config.tlsCertFile || config.tlsKeyFile) {
+      console.warn(
+        '[relay] TLS disattivato: imposta insieme TLS_CERT_FILE e TLS_KEY_FILE',
+      );
+    }
+    server = http.createServer(app);
+  }
   const hub = new RelayHub(server, store, push, { serverName: config.serverName });
 
   app.get('/health', (_req, res) => {
@@ -62,6 +89,7 @@ export async function createRelay(
       name: config.serverName,
       version: RELAY_VERSION,
       uptime: Math.round(process.uptime()),
+      tls: tlsEnabled,
     });
   });
 
@@ -140,8 +168,16 @@ export async function createRelay(
 async function main(): Promise<void> {
   const relay = await createRelay();
   const port = await relay.start();
-  console.info(`[relay] ${relay.config.serverName} v${RELAY_VERSION} in ascolto su :${port}`);
-  console.info(`[relay] console admin: http://localhost:${port}/admin`);
+  const scheme = relay.config.tlsCertFile && relay.config.tlsKeyFile ? 'https' : 'http';
+  console.info(
+    `[relay] ${relay.config.serverName} v${RELAY_VERSION} in ascolto su :${port} (${scheme})`,
+  );
+  console.info(`[relay] console admin: ${scheme}://localhost:${port}/admin`);
+  if (scheme === 'http') {
+    console.warn(
+      '[relay] HTTP attivo: l\'app richiede HTTPS. Configura TLS_CERT_FILE/TLS_KEY_FILE o un reverse proxy TLS.',
+    );
+  }
   console.info(`[relay] cartella dati: ${relay.config.dataDir}`);
   if (relay.store.metaIsNew && !process.env.ADMIN_TOKEN) {
     console.info(

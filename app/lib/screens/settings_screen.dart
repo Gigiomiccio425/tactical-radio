@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme.dart';
@@ -13,6 +13,7 @@ import '../widgets/tactical_button.dart';
 import '../widgets/tactical_card.dart';
 import '../widgets/tac_header.dart';
 import '../widgets/tactical_background.dart';
+import 'notification_center_screen.dart';
 import 'recordings_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -234,6 +235,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onChanged: (value) =>
                             unawaited(controller.setRadioSfx(value)),
                       ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'Blocca ghiera canali',
+                        subtitle: 'Impedisce cambi canale accidentali durante il turno.',
+                        value: controller.channelLocked,
+                        onChanged: (value) =>
+                            unawaited(controller.setChannelLock(value)),
+                      ),
                     ],
                   ),
                 ),
@@ -326,6 +335,111 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Icons.chevron_right_rounded,
                         size: 18,
                         color: TacColors.dim,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const SectionLabel('Audio radio'),
+                const SizedBox(height: 8),
+                TacticalCard(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+                  accent: TacColors.primary,
+                  child: Column(
+                    children: [
+                      _SettingSwitch(
+                        title: 'Altoparlante muto',
+                        subtitle: 'Silenzia RX e toni, il PTT resta operativo.',
+                        value: controller.outputMuted,
+                        onChanged: (value) =>
+                            unawaited(controller.setOutputMuted(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SliderRow(
+                        label: 'VOLUME',
+                        value: controller.volume,
+                        valueLabel: '${(controller.volume * 100).round()}%',
+                        onChanged: controller.setVolume,
+                      ),
+                      _SliderRow(
+                        label: 'SQUELCH',
+                        value: controller.squelch,
+                        valueLabel:
+                            '${(controller.squelch * 100).round()}%',
+                        onChanged: controller.setSquelch,
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TacticalButton(
+                              label: 'Apri squelch 6 s',
+                              icon: Icons.hearing_rounded,
+                              compact: true,
+                              onPressed: controller.monitorSquelch,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 18, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'Roger beep',
+                        subtitle: 'Tono di chiusura trasmissione.',
+                        value: controller.rogerBeep,
+                        onChanged: (value) =>
+                            unawaited(controller.setRogerBeep(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'Sidetone',
+                        subtitle: 'Bip di apertura portante quando premi PTT.',
+                        value: controller.sideTone,
+                        onChanged: (value) =>
+                            unawaited(controller.setSideTone(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'PTT a pressione continua',
+                        subtitle: 'Disattiva per il PTT a scatto (mani libere).',
+                        value: controller.pttHold,
+                        onChanged: (value) =>
+                            unawaited(controller.setPttHold(value)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TacticalCard(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  accent: TacColors.amber,
+                  child: Column(
+                    children: [
+                      _SettingSwitch(
+                        title: 'Notifiche di sistema',
+                        subtitle:
+                            'SOS e traffico anche con l\'app in background.',
+                        value: controller.notificationsEnabled,
+                        onChanged: (value) =>
+                            unawaited(controller.setNotificationsEnabled(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _SettingSwitch(
+                        title: 'Mappe offline',
+                        subtitle:
+                            'Usa solo le tessere già scaricate, senza rete.',
+                        value: controller.offlineMaps,
+                        onChanged: (value) =>
+                            unawaited(controller.setOfflineMaps(value)),
+                      ),
+                      const Divider(height: 1, color: TacColors.line),
+                      _NavRow(
+                        icon: Icons.notifications_none_rounded,
+                        label: 'CENTRO NOTIFICHE',
+                        trailing: '${controller.unreadNotices} NEW',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const NotificationCenterScreen(),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -512,7 +626,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       _InfoRow(
                         label: 'APP',
-                        value: 'Tactical Radio 1.2.0 (build 3)',
+                        value: 'Tactical Radio 1.3.0 (build 4)',
                       ),
                       const SizedBox(height: 6),
                       _InfoRow(
@@ -601,6 +715,104 @@ class _SettingSwitch extends StatelessWidget {
           activeTrackColor: TacColors.primary.withValues(alpha: 0.3),
         ),
       ],
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.label,
+    required this.value,
+    required this.valueLabel,
+    required this.onChanged,
+  });
+
+  final String label;
+  final double value;
+  final String valueLabel;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 66,
+          child: Text(label, style: TacType.label(size: 7.5)),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+              activeTrackColor: TacColors.primary,
+              inactiveTrackColor: TacColors.line,
+              thumbColor: TacColors.primary,
+            ),
+            child: Slider(value: value, onChanged: onChanged),
+          ),
+        ),
+        SizedBox(
+          width: 34,
+          child: Text(
+            valueLabel,
+            textAlign: TextAlign.right,
+            style: TacType.mono(size: 7.5, color: TacColors.muted),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NavRow extends StatelessWidget {
+  const _NavRow({
+    required this.icon,
+    required this.label,
+    required this.trailing,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: TacColors.muted),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                label,
+                style: TacType.mono(
+                  size: 9.5,
+                  weight: FontWeight.w700,
+                  color: TacColors.text,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+            Text(
+              trailing,
+              style: TacType.mono(size: 8, color: TacColors.amber),
+            ),
+            const SizedBox(width: 4),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 17,
+              color: TacColors.dim,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

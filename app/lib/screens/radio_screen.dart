@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
@@ -7,20 +7,17 @@ import '../models/member.dart';
 import '../services/relay_service.dart';
 import '../state/radio_controller.dart';
 import '../widgets/channel_key_sheet.dart';
-import '../widgets/connection_badge.dart';
+import '../widgets/channel_selector.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/member_sheet.dart';
 import '../widgets/ptt_button.dart';
-import '../widgets/radio_faceplate.dart';
-import '../widgets/section_label.dart';
 import '../widgets/status_pill.dart';
-import '../widgets/tactical_button.dart';
-import '../widgets/tactical_card.dart';
-import '../widgets/tac_header.dart';
 import '../widgets/vu_meter.dart';
-import 'settings_screen.dart';
 import 'sos_screen.dart';
 
+/// Schermata Radio in Material 3: intestazione operatore, ghiera circolare
+/// (CircularProgressIndicator + FilledButton tonale), Slider di sintonia,
+/// spettro, controlli e plinto PTT. Le funzioni restano quelle del controller.
 class RadioScreen extends StatefulWidget {
   const RadioScreen({
     super.key,
@@ -43,337 +40,172 @@ class _RadioScreenState extends State<RadioScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<RadioController>();
+    final scheme = Theme.of(context).colorScheme;
     final active = controller.activeChannel;
     final hasKey = active != null && controller.hasChannelKey(active.id);
     final lastMessage = controller.activeMessages.isEmpty
         ? null
         : controller.activeMessages.last;
 
-    return Column(
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        TacHeader(
-          title: 'Tactical Radio',
-          subtitle:
-              '${controller.callsign} · ${controller.isCommander ? 'COMANDANTE' : 'OPERATORE'}',
-          actions: [
-            ConnectionBadge(
-              state: controller.relayState,
-              authenticated: controller.authenticated,
+        _OperatorHeader(controller: controller, hasKey: hasKey),
+        if (!controller.isConnected) ...[
+          const SizedBox(height: 12),
+          _ConnectionCard(
+            state: controller.relayState,
+            onRetry: controller.retryConnection,
+          ),
+        ],
+        const SizedBox(height: 4),
+        if (controller.channels.isEmpty)
+          _EmptyChannelsCard(onOpenChannels: widget.onOpenChannels)
+        else
+          _Console(controller: controller, priority: _priority),
+        if (controller.openChannel != null &&
+            controller.openChannelId != active?.id) ...[
+          const SizedBox(height: 10),
+          _OpenChannelStrip(controller: controller),
+        ],
+        const SizedBox(height: 20),
+        _OperatorsHeader(
+          controller: controller,
+          priority: _priority,
+          onPriority: () => setState(() => _priority = !_priority),
+        ),
+        const SizedBox(height: 8),
+        if (controller.activeMembers.isEmpty)
+          Text(
+            'Nessun operatore in ascolto su questo canale.',
+            style: Theme.of(context).textTheme.bodySmall,
+          )
+        else
+          SizedBox(
+            height: 80,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: controller.activeMembers.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final member = controller.activeMembers[index];
+                return MemberAvatar(
+                  member: member,
+                  size: 40,
+                  showCallsign: true,
+                  onTap: () => showMemberSheet(
+                    context,
+                    controller,
+                    member,
+                    onMessage: widget.onOpenChat,
+                  ),
+                );
+              },
             ),
-            IconButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+          ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _pickStatus(context, controller),
+            icon: const Icon(Icons.badge_outlined, size: 18),
+            label: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StatusPill(status: controller.myStatus),
+                const SizedBox(width: 8),
+                Text(
+                  controller.myStatus.label,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const Icon(Icons.expand_more_rounded, size: 16),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: scheme.errorContainer,
+                  foregroundColor: scheme.onErrorContainer,
+                ),
+                icon: const Icon(Icons.sos_rounded, size: 20),
+                label: const Text('SOS'),
               ),
-              icon: const Icon(Icons.settings_outlined, size: 19),
-              color: TacColors.muted,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: controller.sendLocationNow,
+                icon: const Icon(Icons.my_location_rounded, size: 20),
+                label: const Text('Posizione'),
+              ),
             ),
           ],
         ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!controller.isConnected)
-                  _ConnectionCard(
-                    state: controller.relayState,
-                    onRetry: controller.retryConnection,
-                  ),
-                const SizedBox(height: 4),
-                if (controller.channels.isEmpty)
-                  TacticalCard(
-                    borderColor: TacColors.amber.withValues(alpha: 0.35),
-                    accent: TacColors.amber,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'NESSUNA RETE CONFIGURATA',
-                          style: TacType.mono(
-                            size: 10,
-                            weight: FontWeight.w700,
-                            color: TacColors.amber,
-                            letterSpacing: 1.4,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          'Crea il primo canale per iniziare a trasmettere.',
-                          style: TacType.body(size: 12, color: TacColors.muted),
-                        ),
-                        const SizedBox(height: 10),
-                        TacticalButton(
-                          label: 'Apri canali',
-                          icon: Icons.graphic_eq_rounded,
-                          compact: true,
-                          onPressed: widget.onOpenChannels,
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  RadioFaceplate(controller: controller),
-                const SizedBox(height: 10),
-                if (controller.openChannel != null &&
-                    controller.openChannelId != active?.id)
-                  _OpenChannelStrip(controller: controller),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SectionLabel(
-                        'Operatori · ${controller.activeMembers.length}',
-                      ),
-                    ),
-                    if (controller.isCommander)
-                      GestureDetector(
-                        onTap: () => setState(() => _priority = !_priority),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _priority
-                                ? TacColors.amber.withValues(alpha: 0.12)
-                                : Colors.transparent,
-                            border: Border.all(
-                              color: _priority
-                                  ? TacColors.amber
-                                  : TacColors.line,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.bolt_rounded,
-                                size: 12,
-                                color: _priority
-                                    ? TacColors.amber
-                                    : TacColors.dim,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'PRIORITÀ',
-                                style: TacType.mono(
-                                  size: 7.5,
-                                  weight: FontWeight.w700,
-                                  color: _priority
-                                      ? TacColors.amber
-                                      : TacColors.dim,
-                                  letterSpacing: 0.8,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
+        if (hasKey) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => showChannelKeySheet(context, controller),
+            icon: const Icon(Icons.key_rounded, size: 18),
+            label: const Text('Gestisci chiave canale'),
+          ),
+        ],
+        if (lastMessage != null) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Ultimo traffico',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              onTap: widget.onOpenChat,
+              leading: CircleAvatar(
+                backgroundColor: scheme.primaryContainer,
+                child: Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 18,
+                  color: scheme.onPrimaryContainer,
                 ),
-                const SizedBox(height: 9),
-                if (controller.activeMembers.isEmpty)
+              ),
+              title: Row(
+                children: [
                   Text(
-                    'Nessun operatore in ascolto su questo canale.',
-                    style: TacType.body(size: 11.5, color: TacColors.dim),
-                  )
-                else
-                  SizedBox(
-                    height: 76,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: controller.activeMembers.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 12),
-                      itemBuilder: (context, index) {
-                        final member = controller.activeMembers[index];
-                        return MemberAvatar(
-                          member: member,
-                          size: 38,
-                          showCallsign: true,
-                          onTap: () => showMemberSheet(
-                            context,
-                            controller,
-                            member,
-                            onMessage: widget.onOpenChat,
-                          ),
-                        );
-                      },
-                    ),
+                    lastMessage.fromCallsign,
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-                const SizedBox(height: 8),
-                VuMeter(
-                  level: controller.level,
-                  transmitting: controller.isTransmitting,
-                  receiving: controller.isBusy && !controller.isTransmitting,
-                ),
-                const SizedBox(height: 2),
-                Center(
-                  child: PttButton(
-                    enabled: controller.isConnected && active != null,
-                    transmitting: controller.isTransmitting,
-                    pressed: controller.pttPressed,
-                    busy: controller.isBusy,
-                    talker: controller.talkerCallsign,
-                    priority: _priority && controller.isCommander,
-                    latched: controller.pttToggleMode,
-                    onPressStart: () => controller.beginPtt(
-                      priority: _priority && controller.isCommander,
-                    ),
-                    onPressEnd: controller.endPtt,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _MyStatusRow(
-                  status: controller.myStatus,
-                  onTap: () => _pickStatus(context, controller),
-                ),
-                const SizedBox(height: 10),
-                _OpenChannelLatch(
-                  controller: controller,
-                  onTap: active == null
-                      ? null
-                      : () => controller.toggleOpenChannel(active.id),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TacticalButton(
-                        label: 'SOS',
-                        icon: Icons.sos_rounded,
-                        variant: TacticalButtonVariant.danger,
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                SosScreen(onOpenMap: widget.onOpenMap),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TacticalButton(
-                        label: 'Posizione',
-                        icon: Icons.my_location_rounded,
-                        onPressed: controller.sendLocationNow,
-                      ),
-                    ),
-                    if (hasKey) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TacticalButton(
-                          label: 'Chiave',
-                          icon: Icons.key_rounded,
-                          onPressed: () =>
-                              showChannelKeySheet(context, controller),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                if (lastMessage != null) ...[
-                  const SizedBox(height: 16),
-                  SectionLabel(
-                    'Ultimo traffico',
-                    trailing: controller.unreadFor(active?.id ?? '') > 0
-                        ? Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            color: TacColors.amber,
-                            child: Text(
-                              '${controller.unreadFor(active?.id ?? '')} NEW',
-                              style: TacType.mono(
-                                size: 7,
-                                weight: FontWeight.w700,
-                                color: TacColors.black,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  TacticalCard(
-                    onTap: widget.onOpenChat,
-                    padding: const EdgeInsets.all(12),
-                    accent: TacColors.lineHot,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          color: TacColors.primary.withValues(alpha: 0.07),
-                          child: const Icon(
-                            Icons.chat_bubble_outline_rounded,
-                            size: 17,
-                            color: TacColors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    lastMessage.fromCallsign,
-                                    style: TacType.mono(
-                                      size: 9,
-                                      weight: FontWeight.w700,
-                                      color: TacColors.text,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    formatClock(lastMessage.sentAt),
-                                    style: TacType.mono(
-                                      size: 8,
-                                      color: TacColors.dim,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                lastMessage.decryptFailed
-                                    ? 'Messaggio cifrato · chiave mancante'
-                                    : lastMessage.text,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TacType.body(
-                                  size: 12,
-                                  color: lastMessage.decryptFailed
-                                      ? TacColors.amber
-                                      : TacColors.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          color: TacColors.dim,
-                        ),
-                      ],
-                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    formatClock(lastMessage.sentAt),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ],
-                const SizedBox(height: 18),
-                Center(
-                  child: Text(
-                    'AES-256-GCM · PCM16 16 kHz · FRAME 40 MS',
-                    style: TacType.mono(
-                      size: 7.5,
-                      color: TacColors.dim,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ),
-              ],
+              ),
+              subtitle: Text(
+                lastMessage.decryptFailed
+                    ? 'Messaggio cifrato · chiave mancante'
+                    : lastMessage.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
             ),
+          ),
+        ],
+        const SizedBox(height: 18),
+        Center(
+          child: Text(
+            'AES-256-GCM · PCM16 16 kHz · FRAME 40 MS',
+            style: TacType.label(size: 8, letterSpacing: 0.8),
           ),
         ),
       ],
@@ -386,58 +218,498 @@ class _RadioScreenState extends State<RadioScreen> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: TacColors.surface,
       builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Il mio stato',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Aggiorna la tua disponibilità per tutta la squadra.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            ...TacticalStatus.values.map(
+              (status) => ListTile(
+                leading: StatusPill(status: status),
+                title: Text(status.label),
+                trailing: controller.myStatus == status
+                    ? const Icon(Icons.check_rounded)
+                    : null,
+                onTap: () {
+                  controller.setStatus(status);
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OperatorHeader extends StatelessWidget {
+  const _OperatorHeader({required this.controller, required this.hasKey});
+
+  final RadioController controller;
+  final bool hasKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = controller.activeChannel;
+    final connected = controller.isConnected;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'SQUADRA ${controller.callsign} · ${controller.isCommander ? 'COMANDANTE' : 'OPERATORE'}',
+                style: TacType.label(size: 10, letterSpacing: 0.8),
+              ),
+            ),
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: connected ? scheme.primary : scheme.error,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              connected ? 'IN RETE' : 'OFFLINE',
+              style: TextStyle(
+                fontFamily: 'Roboto',
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.4,
+                color: connected ? scheme.primary : scheme.error,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          controller.callsign,
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Text(
+              active?.frequency ?? '---.---',
+              style: TacType.mono(size: 14, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              hasKey
+                  ? Icons.enhanced_encryption_rounded
+                  : Icons.lock_open_rounded,
+              size: 13,
+              color: hasKey ? scheme.primary : scheme.outline,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              hasKey ? 'AES-256' : 'APERTO',
+              style: TacType.label(size: 9, color: scheme.onSurfaceVariant),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: controller.scanning ? 'Ferma scansione' : 'Scansiona',
+              onPressed: controller.toggleScan,
+              icon: Icon(
+                Icons.sensors_rounded,
+                color: controller.scanning ? scheme.primary : null,
+              ),
+            ),
+            IconButton(
+              tooltip: controller.channelLocked
+                  ? 'Sblocca ghiera'
+                  : 'Blocca ghiera',
+              onPressed: () =>
+                  controller.setChannelLock(!controller.channelLocked),
+              icon: Icon(
+                controller.channelLocked
+                    ? Icons.lock_rounded
+                    : Icons.lock_open_rounded,
+                color: controller.channelLocked ? scheme.secondary : null,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Console extends StatelessWidget {
+  const _Console({required this.controller, required this.priority});
+
+  final RadioController controller;
+  final bool priority;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final channels = controller.channels;
+    final active = controller.activeChannel;
+    final open = active != null && controller.isChannelOpen(active.id);
+    final index = active == null
+        ? -1
+        : channels.indexWhere((channel) => channel.id == active.id);
+    final progress = channels.isEmpty || index < 0
+        ? 0.0
+        : (index + 1) / channels.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 248,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              SizedBox(
+                width: 240,
+                height: 240,
+                child: CircularProgressIndicator(
+                  value: progress,
+                  strokeWidth: 8,
+                  strokeCap: StrokeCap.round,
+                  backgroundColor: scheme.outlineVariant,
+                  color: scheme.primary,
+                ),
+              ),
+              FilledButton.tonal(
+                onPressed: channels.isEmpty
+                    ? null
+                    : () => showChannelPicker(context, controller),
+                style: FilledButton.styleFrom(
+                  fixedSize: const Size(132, 132),
+                  padding: EdgeInsets.zero,
+                  shape: const CircleBorder(),
+                  backgroundColor: scheme.primaryContainer,
+                  foregroundColor: scheme.onPrimaryContainer,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      index < 0 ? '--' : (index + 1).toString().padLeft(2, '0'),
+                      style: const TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: 36,
+                        fontWeight: FontWeight.w400,
+                        color: TacColors.onPrimaryContainer,
+                        height: 1.05,
+                      ),
+                    ),
+                    const Text(
+                      'CANALE',
+                      style: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 1,
+                        color: TacColors.onPrimaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Center(
+          child: Text(
+            index < 0
+                ? 'Nessun canale attivo'
+                : 'Canale ${index + 1} di ${channels.length} · ${active?.name ?? ''}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        const SizedBox(height: 4),
+        if (channels.length > 1)
+          Slider(
+            value: (index < 0 ? 0 : index)
+                .toDouble()
+                .clamp(0, (channels.length - 1).toDouble())
+                .toDouble(),
+            min: 0,
+            max: (channels.length - 1).toDouble(),
+            divisions: channels.length - 1,
+            label: active?.name,
+            onChanged: (value) {
+              controller.selectChannel(channels[value.round()].id);
+            },
+          ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'SPETTRO RF',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    const Spacer(),
+                    Text(
+                      'SQL ${(controller.squelch * 9).round()} · ${(controller.level.value * 100).round()}%',
+                      style: TacType.mono(
+                        size: 10,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                VuMeter(
+                  level: controller.level,
+                  transmitting: controller.isTransmitting,
+                  receiving: controller.isBusy && !controller.isTransmitting,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 118,
+          child: Row(
+            children: [
+              Expanded(
+                child: _SliderCard(
+                  label: 'VOLUME',
+                  value: '${(controller.volume * 100).round()}%',
+                  value2: null,
+                  slider: Slider(
+                    value: controller.volume,
+                    onChanged: (value) {
+                      controller.setVolume(value);
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _SliderCard(
+                  label: 'SQUELCH',
+                  value: '${(controller.squelch * 9).round()}',
+                  value2: 'di 9',
+                  slider: Slider(
+                    value: controller.squelch,
+                    onChanged: (value) {
+                      controller.setSquelch(value);
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MonitorCard(
+                  onTap: controller.monitorSquelch,
+                  color: scheme.tertiary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: scheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'TRASMISSIONE',
+                        style: TextStyle(
+                          fontFamily: 'Roboto',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.8,
+                          color: scheme.secondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        controller.isTransmitting
+                            ? 'In onda su ${active?.name ?? 'canale'}'
+                            : 'Tieni premuto per parlare',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        controller.pttToggleMode || !controller.pttHold
+                            ? 'PTT · TOCCA'
+                            : 'PTT · HOLD',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                PttButton(
+                  enabled: controller.isConnected && active != null,
+                  transmitting: controller.isTransmitting,
+                  pressed: controller.pttPressed,
+                  busy: controller.isBusy,
+                  talker: controller.talkerCallsign,
+                  priority: priority && controller.isCommander,
+                  latched: controller.pttToggleMode || !controller.pttHold,
+                  onPressStart: () => controller.beginPtt(
+                    priority: priority && controller.isCommander,
+                  ),
+                  onPressEnd: controller.endPtt,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: SwitchListTile(
+            value: open,
+            onChanged: active == null
+                ? null
+                : (_) => controller.toggleOpenChannel(active.id),
+            secondary: Icon(
+              open
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              color: open ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: const Text('Canale aperto'),
+            subtitle: Text(
+              open
+                  ? 'Ascolto continuo e PTT a scatto: tocca per parlare senza tenere premuto.'
+                  : 'Mantieni ${active?.name ?? 'il canale'} in ascolto e attiva il PTT a scatto.',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SliderCard extends StatelessWidget {
+  const _SliderCard({
+    required this.label,
+    required this.value,
+    required this.slider,
+    this.value2,
+  });
+
+  final String label;
+  final String value;
+  final String? value2;
+  final Widget slider;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            const SizedBox(height: 2),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontFamily: 'Roboto',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurface,
+                    height: 1,
+                  ),
+                ),
+                if (value2 != null) ...[
+                  const SizedBox(width: 3),
+                  Text(value2!, style: Theme.of(context).textTheme.labelSmall),
+                ],
+              ],
+            ),
+            const Spacer(),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+              ),
+              child: slider,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MonitorCard extends StatelessWidget {
+  const _MonitorCard({required this.onTap, required this.color});
+
+  final Future<void> Function() onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => onTap(),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
+          padding: const EdgeInsets.all(10),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'IL MIO STATO',
-                style: TacType.display(size: 24, letterSpacing: 2),
-              ),
+              Text('MONITOR', style: Theme.of(context).textTheme.labelSmall),
+              const Spacer(),
+              Icon(Icons.hearing_rounded, size: 20, color: color),
               const SizedBox(height: 4),
               Text(
-                'Aggiorna la tua disponibilità per tutta la squadra.',
-                style: TacType.body(size: 12, color: TacColors.muted),
-              ),
-              const SizedBox(height: 14),
-              ...TacticalStatus.values.map(
-                (status) => Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: TacticalCard(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    accent: status.color,
-                    onTap: () {
-                      controller.setStatus(status);
-                      Navigator.of(context).pop();
-                    },
-                    child: Row(
-                      children: [
-                        StatusPill(status: status),
-                        const SizedBox(width: 10),
-                        Text(
-                          status.label,
-                          style: TacType.mono(
-                            size: 9.5,
-                            color: TacColors.muted,
-                          ),
-                        ),
-                        const Spacer(),
-                        if (controller.myStatus == status)
-                          const Icon(
-                            Icons.check_rounded,
-                            size: 17,
-                            color: TacColors.primary,
-                          ),
-                      ],
-                    ),
-                  ),
+                '6 s',
+                style: TextStyle(
+                  fontFamily: 'Roboto',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.onSurface,
+                  height: 1,
                 ),
               ),
             ],
@@ -448,86 +720,133 @@ class _RadioScreenState extends State<RadioScreen> {
   }
 }
 
-class _OpenChannelLatch extends StatelessWidget {
-  const _OpenChannelLatch({required this.controller, required this.onTap});
+class _OperatorsHeader extends StatelessWidget {
+  const _OperatorsHeader({
+    required this.controller,
+    required this.priority,
+    required this.onPriority,
+  });
 
   final RadioController controller;
-  final VoidCallback? onTap;
+  final bool priority;
+  final VoidCallback onPriority;
 
   @override
   Widget build(BuildContext context) {
-    final active = controller.activeChannel;
-    final open = active != null && controller.isChannelOpen(active.id);
-    final color = controller.channelColor(active?.id);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-        decoration: BoxDecoration(
-          color: open
-              ? color.withValues(alpha: 0.09)
-              : TacColors.surface.withValues(alpha: 0.6),
-          border: Border.all(
-            color: open ? color.withValues(alpha: 0.7) : TacColors.line,
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Operatori · ${controller.activeMembers.length}',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
+        if (controller.isCommander)
+          FilterChip(
+            selected: priority,
+            showCheckmark: false,
+            avatar: const Icon(Icons.bolt_rounded, size: 16),
+            label: const Text('PRIORITÀ'),
+            onSelected: (_) => onPriority(),
+          ),
+      ],
+    );
+  }
+}
+
+class _ConnectionCard extends StatelessWidget {
+  const _ConnectionCard({required this.state, required this.onRetry});
+
+  final RelayConnectionState state;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final connecting =
+        state == RelayConnectionState.connecting ||
+        state == RelayConnectionState.reconnecting;
+    final color = connecting ? scheme.secondary : scheme.error;
+
+    return Card(
+      color: scheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
         child: Row(
           children: [
             Icon(
-              open
-                  ? Icons.radio_button_checked_rounded
-                  : Icons.radio_button_off_rounded,
-              size: 17,
-              color: open ? color : TacColors.dim,
+              connecting ? Icons.sync_rounded : Icons.wifi_off_rounded,
+              color: color,
+              size: 22,
             ),
-            const SizedBox(width: 9),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'CANALE APERTO',
-                    style: TacType.mono(
-                      size: 8.5,
-                      weight: FontWeight.w700,
-                      color: open ? color : TacColors.muted,
-                      letterSpacing: 0.8,
+                    connecting
+                        ? 'RICONNESSIONE AL RELAY'
+                        : 'RELAY NON RAGGIUNGIBILE',
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.4,
+                      color: color,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    open
-                        ? 'In ascolto continuo e PTT a scatto: tocca il pulsante per parlare senza tenere premuto.'
-                        : 'Mantieni ${active?.name ?? 'il canale'} in ascolto e attiva il PTT a scatto.',
-                    style: TacType.body(
-                      size: 10.5,
-                      color: TacColors.dim,
-                      height: 1.35,
-                    ),
+                    connecting
+                        ? 'La sessione verrà ripristinata automaticamente.'
+                        : 'Controlla Tailscale, WiFi e l\'indirizzo del relay.',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: open
-                    ? color.withValues(alpha: 0.16)
-                    : Colors.transparent,
-                border: Border.all(color: open ? color : TacColors.line),
-              ),
-              child: Text(
-                open ? 'APERTO' : 'CHIUSO',
-                style: TacType.mono(
-                  size: 7,
-                  weight: FontWeight.w700,
-                  color: open ? color : TacColors.dim,
-                  letterSpacing: 0.7,
-                ),
-              ),
+            TextButton(
+              onPressed: connecting ? null : onRetry,
+              child: const Text('Riprova'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyChannelsCard extends StatelessWidget {
+  const _EmptyChannelsCard({required this.onOpenChannels});
+
+  final VoidCallback onOpenChannels;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.radio_rounded, color: scheme.secondary, size: 28),
+            const SizedBox(height: 8),
+            Text(
+              'Nessuna rete configurata',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Crea il primo canale per iniziare a trasmettere.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: onOpenChannels,
+              icon: const Icon(Icons.graphic_eq_rounded, size: 18),
+              label: const Text('Apri canali'),
             ),
           ],
         ),
@@ -549,20 +868,17 @@ class _OpenChannelStrip extends StatelessWidget {
     }
     final color = controller.channelColor(channel.id);
     final monitor = controller.monitorTalkerCallsign;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.06),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
-        ),
+
+    return Card(
+      color: color.withValues(alpha: 0.10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
         child: Row(
           children: [
-            Container(width: 3, height: 20, color: color),
-            const SizedBox(width: 8),
-            Icon(Icons.graphic_eq_rounded, size: 13, color: color),
-            const SizedBox(width: 5),
+            Container(width: 3, height: 24, color: color),
+            const SizedBox(width: 10),
+            Icon(Icons.graphic_eq_rounded, size: 16, color: color),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 monitor == null
@@ -570,110 +886,18 @@ class _OpenChannelStrip extends StatelessWidget {
                     : 'MON · $monitor sta parlando su ${channel.name}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TacType.mono(
-                  size: 8,
-                  weight: FontWeight.w700,
+                style: TextStyle(
+                  fontFamily: 'Roboto',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
                   color: color,
-                  letterSpacing: 0.4,
                 ),
               ),
             ),
-            GestureDetector(
-              onTap: () => controller.toggleOpenChannel(channel.id),
-              child: Icon(
-                Icons.close_rounded,
-                size: 14,
-                color: color.withValues(alpha: 0.8),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MyStatusRow extends StatelessWidget {
-  const _MyStatusRow({required this.status, required this.onTap});
-
-  final TacticalStatus status;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text('IL MIO STATO', style: TacType.label(size: 7.5)),
-          const SizedBox(width: 7),
-          StatusPill(status: status),
-          const SizedBox(width: 4),
-          const Icon(Icons.expand_more_rounded, size: 14, color: TacColors.dim),
-        ],
-      ),
-    );
-  }
-}
-
-class _ConnectionCard extends StatelessWidget {
-  const _ConnectionCard({required this.state, required this.onRetry});
-
-  final RelayConnectionState state;
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final connecting =
-        state == RelayConnectionState.connecting ||
-        state == RelayConnectionState.reconnecting;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TacticalCard(
-        borderColor: connecting
-            ? TacColors.amber.withValues(alpha: 0.4)
-            : TacColors.red.withValues(alpha: 0.4),
-        accent: connecting ? TacColors.amber : TacColors.red,
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            Icon(
-              connecting ? Icons.sync_rounded : Icons.wifi_off_rounded,
-              size: 18,
-              color: connecting ? TacColors.amber : TacColors.red,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    connecting
-                        ? 'RICONNESSIONE AL RELAY'
-                        : 'RELAY NON RAGGIUNGIBILE',
-                    style: TacType.mono(
-                      size: 9,
-                      weight: FontWeight.w700,
-                      color: connecting ? TacColors.amber : TacColors.red,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    connecting
-                        ? 'La sessione verrà ripristinata automaticamente.'
-                        : 'Controlla Tailscale, WiFi e l\'indirizzo del relay.',
-                    style: TacType.body(size: 11, color: TacColors.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            TacticalButton(
-              label: 'Retry',
-              compact: true,
-              onPressed: connecting ? null : onRetry,
+            IconButton(
+              tooltip: 'Chiudi canale',
+              onPressed: () => controller.toggleOpenChannel(channel.id),
+              icon: Icon(Icons.close_rounded, size: 18, color: color),
             ),
           ],
         ),

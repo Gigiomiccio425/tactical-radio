@@ -13,7 +13,7 @@ env:
 
 jobs:
   android:
-    name: Test e APK Android
+    name: Test e APK/AAB Android
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.value }}
@@ -59,36 +59,61 @@ jobs:
         run: flutter test
         working-directory: app
 
-      # La configurazione Android firma la release con la chiave di debug, che
-      # il runner non ha: la creiamo qui, altrimenti la build si ferma.
-      - name: Keystore di debug per la firma di release
+      - name: Verifica secret firma
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::GitHub Secret $name mancante"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Prepara il keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/upload-keystore.jks
+          test -s android/upload-keystore.jks
+
+      - name: Build APK e AAB firmati
+        env:
+          ANDROID_KEYSTORE_PATH: upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release
+          flutter build appbundle --release
         working-directory: app
 
-      - name: Rinomina l'APK
-        id: apk
+      - name: Rinomina gli artefatti
+        id: dist
         run: |
           version="${{ steps.version.outputs.value }}"
           cp app/build/app/outputs/flutter-apk/app-release.apk "tactical-radio-${version}.apk"
-          echo "path=tactical-radio-${version}.apk" >> "$GITHUB_OUTPUT"
+          cp app/build/app/outputs/bundle/release/app-release.aab "tactical-radio-${version}.aab"
+          echo "apk=tactical-radio-${version}.apk" >> "$GITHUB_OUTPUT"
+          echo "aab=tactical-radio-${version}.aab" >> "$GITHUB_OUTPUT"
 
       - name: Artifact APK
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: ${{ steps.apk.outputs.path }}
+          path: ${{ steps.dist.outputs.apk }}
+          if-no-files-found: error
+
+      - name: Artifact AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aab
+          path: ${{ steps.dist.outputs.aab }}
           if-no-files-found: error
 
   ios:
@@ -150,7 +175,7 @@ jobs:
     needs: [android, ios]
     runs-on: ubuntu-latest
     steps:
-      - name: Scarica APK e IPA
+      - name: Scarica APK, AAB e IPA
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -166,20 +191,31 @@ jobs:
 
             **Cosa c'è dentro**
 
-            - `tactical-radio-${{ needs.android.outputs.version }}.apk`: APK universale (arm64-v8a, armeabi-v7a, x86_64).
-              È firmato con la chiave di debug, quindi va installato a mano: non passa dal Play Store
-              e non riceverà aggiornamenti automatici.
+            - `tactical-radio-${{ needs.android.outputs.version }}.apk`: APK universale (arm64-v8a, armeabi-v7a, x86_64),
+              firmato con la chiave Android stabile del progetto. Gli aggiornamenti futuri si installano sopra
+              questa versione senza disinstallare.
+            - `tactical-radio-${{ needs.android.outputs.version }}.aab`: bundle firmato per Google Play.
             - `tactical-radio-${{ needs.android.outputs.version }}.ipa`: build iOS **non firmata**.
               Non è installabile così com'è: va firmata con AltStore, Sideloadly o un certificato
               Apple personale. Con un account Apple gratuito la firma scade dopo 7 giorni.
             - Relay: immagine `ghcr.io/gigiomiccio425/tactical-radio-relay:${{ needs.android.outputs.version }}`
               (amd64 e arm64) oppure l'app «Tactical Radio Relay» nello store Umbrel.
 
+            **Aggiornamento da 1.2.0 o precedenti**
+
+            Le release fino alla 1.2.0 erano firmate con una chiave di debug diversa a ogni build:
+            Android non può installarle sopra. Per passare a questa versione serve **una disinstallazione
+            una tantum** dell'app vecchia. Prima di disinstallare salva le chiavi dei canali (condividile
+            via QR), le registrazioni e i dati che ti servono: la disinstallazione cancella sessione,
+            chiavi locali e registrazioni. Dalla 1.3.0 in poi tutti gli APK usano la stessa chiave e
+            gli aggiornamenti sono normali.
+
             **Per installare su Android**
 
-            1. Scarica l'APK sul telefono.
-            2. Consenti l'installazione da origini sconosciute per il browser o il file manager.
-            3. Apri l'APK e installa.
+            1. Se hai una versione precedente alla 1.3.0, disinstalla l'app e reinstalla questo APK.
+            2. Scarica l'APK sul telefono.
+            3. Consenti l'installazione da origini sconosciute per il browser o il file manager.
+            4. Apri l'APK e installa.
 
             Al primo avvio l'app chiede il QR di accoppiamento, che si genera dalla console admin del
             relay: `/admin`, con il token stampato nei log del relay al primo avvio.

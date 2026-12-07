@@ -35,7 +35,8 @@ class BackgroundService {
           androidNotificationOptions: AndroidNotificationOptions(
             channelId: 'tactical_radio_service',
             channelName: 'Radio tattica',
-            channelDescription: 'Mantiene la radio in ascolto e la sessione PTT attiva.',
+            channelDescription:
+                'Mantiene la radio in ascolto e la sessione PTT attiva.',
             onlyAlertOnce: true,
             showWhen: true,
           ),

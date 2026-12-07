@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:flutter_map_cache/flutter_map_cache.dart';
-import 'package:http_cache_file_store/http_cache_file_store.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +16,7 @@ import '../models/member.dart';
 import '../models/sos_event.dart';
 import '../models/tactical_channel.dart';
 import '../services/relay_service.dart';
+import '../services/tile_cache.dart';
 import '../state/radio_controller.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/member_avatar.dart';
@@ -70,7 +71,10 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   final MapController _map = MapController();
-  late final Future<dynamic> _cacheStore = _openCache();
+  late final Future<Directory> _cacheStore = _openCache();
+  TacticalTileProvider? _tileProvider;
+  String? _providerSignature;
+  bool _downloading = false;
   LatLng _initialCenter = const LatLng(42.5, 12.5);
   double _initialZoom = 5.5;
   bool _initialized = false;
@@ -79,9 +83,126 @@ class _MapScreenState extends State<MapScreen> {
   String? _selectedId;
   bool _sosCard = false;
 
-  static Future<dynamic> _openCache() async {
-    final directory = await getTemporaryDirectory();
-    return FileCacheStore('${directory.path}/map_tiles');
+  @override
+  void initState() {
+    super.initState();
+    _cacheStore.then((directory) {
+      // Tiene pulita la cache temporanea delle versioni precedenti.
+      unawaited(_purgeLegacyCache());
+    });
+  }
+
+  static Future<Directory> _openCache() async {
+    final support = await getApplicationSupportDirectory();
+    final directory = Directory('${support.path}/map_tiles_v3');
+    await directory.create(recursive: true);
+    return directory;
+  }
+
+  static Future<void> _purgeLegacyCache() async {
+    try {
+      final temporary = await getTemporaryDirectory();
+      final legacy = Directory('${temporary.path}/map_tiles');
+      if (await legacy.exists()) {
+        await legacy.delete(recursive: true);
+      }
+    } catch (error) {
+      debugPrint('Pulizia cache mappa non riuscita: $error');
+    }
+  }
+
+  TacticalTileProvider _providerFor(Directory directory, bool offline) {
+    final signature = '${directory.path}|$offline';
+    if (_tileProvider == null || _providerSignature != signature) {
+      _tileProvider = TacticalTileProvider(
+        cacheDirectory: directory,
+        offline: offline,
+      );
+      _providerSignature = signature;
+    }
+    return _tileProvider!;
+  }
+
+  String _tileUrl(_MapStyle style, int z, int x, int y) {
+    var url = style.url
+        .replaceAll('{z}', '$z')
+        .replaceAll('{x}', '$x')
+        .replaceAll('{y}', '$y');
+    if (style.subdomains.isNotEmpty) {
+      url = url.replaceAll(
+        '{s}',
+        style.subdomains[(x + y) % style.subdomains.length],
+      );
+    }
+    return url;
+  }
+
+  Future<void> _downloadArea(RadioController controller) async {
+    final provider = _tileProvider;
+    if (provider == null || _downloading) {
+      return;
+    }
+    if (controller.offlineMaps) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Disattiva la modalità offline per scaricare nuove aree.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _downloading = true);
+    final style = _mapStyles[controller.mapStyle] ?? _mapStyles['dark']!;
+    final zoom = _map.camera.zoom.round().clamp(3, 17);
+    final bounds = _map.camera.visibleBounds;
+    final count = 1 << zoom;
+    final x1 = _xFor(bounds.west, count);
+    final x2 = _xFor(bounds.east, count);
+    final y1 = _yFor(bounds.north, count);
+    final y2 = _yFor(bounds.south, count);
+    final urls = <String>[];
+    for (var y = y1; y <= y2 && urls.length < 160; y++) {
+      for (var x = x1; x <= x2 && urls.length < 160; x++) {
+        urls.add(_tileUrl(style, zoom, x, y));
+      }
+    }
+    var saved = 0;
+    // Sei richieste alla volta: l'area si salva in parallelo senza
+    // martellare il tile server con 160 connessioni insieme.
+    for (var i = 0; i < urls.length; i += 6) {
+      final chunk = urls.skip(i).take(6);
+      final results = await Future.wait(chunk.map(provider.prefetch));
+      saved += results.where((ok) => ok).length;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _downloading = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved == 0
+              ? 'Nessuna tessera salvata. Controlla la connessione.'
+              : '$saved tessere salvate per l\'uso offline.',
+        ),
+      ),
+    );
+  }
+
+  int _xFor(double longitude, int count) {
+    final value = ((longitude + 180) / 360 * count).floor();
+    return value.clamp(0, count - 1);
+  }
+
+  int _yFor(double latitude, int count) {
+    final radians = latitude * math.pi / 180;
+    final value =
+        ((1 - math.log(math.tan(radians) + 1 / math.cos(radians)) / math.pi) /
+                2 *
+                count)
+            .floor();
+    return value.clamp(0, count - 1);
   }
 
   @override
@@ -185,9 +306,13 @@ class _MapScreenState extends State<MapScreen> {
     return Stack(
       children: [
         Positioned.fill(
-          child: FutureBuilder<dynamic>(
+          child: FutureBuilder<Directory>(
             future: _cacheStore,
             builder: (context, snapshot) {
+              final directory = snapshot.data;
+              final provider = directory == null
+                  ? null
+                  : _providerFor(directory, controller.offlineMaps);
               return FlutterMap(
                 mapController: _map,
                 options: MapOptions(
@@ -205,15 +330,17 @@ class _MapScreenState extends State<MapScreen> {
                   }),
                 ),
                 children: [
-                  if (snapshot.hasData)
+                  if (provider != null)
                     TileLayer(
-                      key: ValueKey<String>(style.label),
+                      key: ValueKey<String>(
+                        '${style.label}_${controller.offlineMaps}',
+                      ),
                       urlTemplate: style.url,
                       subdomains: style.subdomains,
                       userAgentPackageName: 'com.tacticalradio.tactical_radio',
-                      tileProvider: CachedTileProvider(
-                        store: snapshot.data,
-                        maxStale: const Duration(days: 14),
+                      tileProvider: provider,
+                      errorImage: const AssetImage(
+                        'assets/map/tile_offline.png',
                       ),
                     )
                   else
@@ -328,6 +455,7 @@ class _MapScreenState extends State<MapScreen> {
             total: controller.members.length,
             state: controller.relayState,
             authenticated: controller.authenticated,
+            offline: controller.offlineMaps,
             onRoster: () => _openRoster(controller),
             onLocate: () => _centerOn(own ?? positioned.firstOrNull?.location),
           ),
@@ -368,6 +496,14 @@ class _MapScreenState extends State<MapScreen> {
               _MapControl(
                 icon: Icons.layers_outlined,
                 onTap: () => _cycleStyle(controller),
+              ),
+              const SizedBox(height: 6),
+              _MapControl(
+                icon: _downloading
+                    ? Icons.hourglass_top_rounded
+                    : Icons.download_for_offline_outlined,
+                active: controller.offlineMaps,
+                onTap: () => _downloadArea(controller),
               ),
             ],
           ),
@@ -456,6 +592,7 @@ class _MapHeader extends StatelessWidget {
     required this.total,
     required this.state,
     required this.authenticated,
+    required this.offline,
     required this.onRoster,
     required this.onLocate,
   });
@@ -463,65 +600,103 @@ class _MapHeader extends StatelessWidget {
   final int total;
   final RelayConnectionState state;
   final bool authenticated;
+  final bool offline;
   final VoidCallback onRoster;
   final VoidCallback onLocate;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: TacColors.bg.withValues(alpha: 0.88),
-        border: Border.all(color: TacColors.line),
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      color: scheme.surfaceContainerHigh.withValues(alpha: 0.94),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
       ),
-      child: Row(
-        children: [
-          const Icon(Icons.map_outlined, color: TacColors.primary, size: 20),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'MAPPA OPERATIVA',
-                  style: TacType.display(size: 19, letterSpacing: 1.7),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$total ONLINE · GRID LIVE',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TacType.mono(
-                    size: 7.5,
-                    color: TacColors.muted,
-                    letterSpacing: 0.8,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        child: Row(
+          children: [
+            Icon(Icons.map_rounded, color: scheme.primary, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'SITUAZIONE',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      letterSpacing: 0.8,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '$total ONLINE · GRID LIVE',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      if (offline) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'OFFLINE',
+                            style: TextStyle(
+                              fontFamily: 'Roboto',
+                              fontSize: 8,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.4,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          ConnectionBadge(
-            state: state,
-            authenticated: authenticated,
-            compact: true,
-          ),
-          IconButton(
-            onPressed: onRoster,
-            icon: const Icon(Icons.groups_2_outlined, size: 18),
-            color: TacColors.text,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            tooltip: 'Roster operatori',
-          ),
-          IconButton(
-            onPressed: onLocate,
-            icon: const Icon(Icons.gps_fixed_rounded, size: 18),
-            color: TacColors.primary,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            tooltip: 'Centra su di me',
-          ),
-        ],
+            ConnectionBadge(
+              state: state,
+              authenticated: authenticated,
+              compact: true,
+            ),
+            IconButton(
+              tooltip: 'Roster operatori',
+              onPressed: onRoster,
+              icon: const Icon(Icons.groups_2_outlined, size: 19),
+              color: scheme.onSurfaceVariant,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+            ),
+            IconButton(
+              tooltip: 'Centra su di me',
+              onPressed: onLocate,
+              icon: const Icon(Icons.gps_fixed_rounded, size: 19),
+              color: scheme.primary,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -540,22 +715,19 @@ class _MapControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: TacColors.surface.withValues(alpha: 0.94),
-          border: Border.all(
-            color: active ? TacColors.primaryDim : TacColors.line,
-          ),
-        ),
-        child: Icon(
-          icon,
-          size: 19,
-          color: active ? TacColors.primary : TacColors.muted,
-        ),
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      onPressed: onTap,
+      icon: Icon(icon, size: 20),
+      style: IconButton.styleFrom(
+        fixedSize: const Size(40, 40),
+        minimumSize: const Size(40, 40),
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: active
+            ? scheme.primary
+            : scheme.surfaceContainerHigh.withValues(alpha: 0.94),
+        foregroundColor: active ? scheme.onPrimary : scheme.onSurfaceVariant,
       ),
     );
   }
@@ -714,44 +886,60 @@ class _TeamLegend extends StatelessWidget {
     if (channels.isEmpty) {
       return const SizedBox.shrink();
     }
+    final scheme = Theme.of(context).colorScheme;
     final located = controller.members
         .where((member) => member.location != null)
         .length;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
-      decoration: BoxDecoration(
-        color: TacColors.bg.withValues(alpha: 0.84),
-        border: Border.all(color: TacColors.line),
+    return Card(
+      margin: EdgeInsets.zero,
+      color: scheme.surfaceContainerHigh.withValues(alpha: 0.9),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            Text('TEAM', style: TacType.label(size: 6, letterSpacing: 1.2)),
-            const SizedBox(width: 7),
-            for (final channel in channels) ...[
-              Container(
-                width: 7,
-                height: 7,
-                color: controller.channelColor(channel.id),
-              ),
-              const SizedBox(width: 3),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
               Text(
-                channel.name,
-                style: TacType.mono(
-                  size: 6.5,
-                  weight: FontWeight.w700,
-                  color: controller.channelColor(channel.id),
-                  letterSpacing: 0.3,
+                'TEAM',
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(letterSpacing: 0.8),
+              ),
+              const SizedBox(width: 8),
+              for (final channel in channels) ...[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: controller.channelColor(channel.id),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  channel.name,
+                  style: TacType.mono(
+                    size: 7,
+                    weight: FontWeight.w700,
+                    color: controller.channelColor(channel.id),
+                    letterSpacing: 0.3,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Text(
+                '$located/${controller.members.length} IN MAPPA',
+                style: TextStyle(
+                  fontFamily: 'Roboto',
+                  fontSize: 9,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(width: 9),
             ],
-            Text(
-              '$located/${controller.members.length} IN MAPPA',
-              style: TacType.mono(size: 6.5, color: TacColors.dim),
-            ),
-          ],
+          ),
         ),
       ),
     );

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tactical_radio/core/theme.dart';
 import 'package:tactical_radio/widgets/ptt_button.dart';

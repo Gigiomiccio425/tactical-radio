@@ -1,7 +1,7 @@
 name: tactical_radio
 description: "Radio tattica PTT con relay Umbrel, canali cifrati, mappa e SOS."
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+5
 
 environment:
   sdk: ^3.14.2
@@ -21,8 +21,6 @@ dependencies:
   collection: ^1.19.1
   path_provider: ^2.1.6
   flutter_map: ^8.4.0
-  flutter_map_cache: ^2.1.2
-  http_cache_file_store: ^3.1.0
   latlong2: ^0.10.1
   geolocator: ^14.0.1
   permission_handler: ^13.0.2
@@ -37,6 +35,8 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
+  flutter_local_notifications: ^23.0.4
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +47,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/audio/siren.wav
+    - assets/branding/app_icon.png
+    - assets/map/tile_offline.png
     - assets/fonts/OFL-BarlowCondensed.txt
     - assets/fonts/OFL-JetBrainsMono.txt
   fonts:

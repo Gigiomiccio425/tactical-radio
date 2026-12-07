@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/channel_colors.dart';
@@ -9,10 +9,6 @@ import '../state/radio_controller.dart';
 import '../widgets/channel_key_sheet.dart';
 import '../widgets/empty_state.dart';
 import 'qr_scanner_screen.dart';
-import '../widgets/section_label.dart';
-import '../widgets/tactical_button.dart';
-import '../widgets/tactical_card.dart';
-import '../widgets/tac_header.dart';
 
 class ChannelsScreen extends StatelessWidget {
   const ChannelsScreen({super.key});
@@ -21,128 +17,135 @@ class ChannelsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<RadioController>();
     final channels = controller.channels;
-    return Column(
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        TacHeader(
-          title: 'Canali',
-          subtitle:
-              '${channels.length} reti · ${controller.members.length} operatori',
-          actions: [
-            IconButton(
-              onPressed: () => _importKey(context, controller),
-              icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
-              color: TacColors.muted,
-              tooltip: 'Importa chiave canale',
+        Card(
+          color: scheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.lock_open_rounded,
+                    color: scheme.onPrimaryContainer,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Canali aperti di squadra',
+                        style: textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Chi è connesso al relay può parlare e scrivere senza chiave. La cifratura AES resta opzionale per i canali riservati.',
+                        style: textTheme.bodySmall?.copyWith(height: 1.4),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            IconButton(
-              onPressed: () => _createChannel(context, controller),
-              icon: const Icon(Icons.add_rounded, size: 22),
-              color: TacColors.primary,
-              tooltip: 'Nuovo canale',
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => _createChannel(context, controller),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Nuovo canale'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Importa chiave da QR',
+              onPressed: () => _importKey(context, controller),
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 21),
             ),
           ],
         ),
-        Expanded(
-          child: channels.isEmpty
-              ? EmptyState(
-                  icon: Icons.graphic_eq_rounded,
-                  title: 'Nessun canale',
-                  message: 'Crea una rete tattica e condividi la chiave con la squadra.',
-                  action: TacticalButton(
-                    label: 'Crea canale',
-                    icon: Icons.add_rounded,
-                    variant: TacticalButtonVariant.primary,
-                    onPressed: () => _createChannel(context, controller),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
-                  children: [
-                    TacticalCard(
-                      padding: const EdgeInsets.all(14),
-                      accent: TacColors.primaryDim,
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.lock_open_rounded,
-                            color: TacColors.primary,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'CANALI APERTI DI SQUADRA',
-                                  style: TacType.mono(
-                                    size: 9,
-                                    weight: FontWeight.w700,
-                                    color: TacColors.text,
-                                    letterSpacing: 0.9,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  'Chi è connesso al relay può parlare e scrivere senza chiave. La cifratura AES resta opzionale per i canali riservati.',
-                                  style: TacType.body(
-                                    size: 11.5,
-                                    color: TacColors.muted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TacticalButton(
-                      label: 'Importa chiave da QR',
-                      icon: Icons.qr_code_scanner_rounded,
-                      expand: true,
-                      onPressed: () => _importKey(context, controller),
-                    ),
-                    const SizedBox(height: 18),
-                    const SectionLabel('Reti disponibili'),
-                    const SizedBox(height: 8),
-                    ...List.generate(channels.length, (index) {
-                      final channel = channels[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: _ChannelRow(
-                          channel: channel,
-                          index: index,
-                          color: controller.channelColor(channel.id),
-                          active: channel.id == controller.activeChannelId,
-                          hasKey: controller.hasChannelKey(channel.id),
-                          memberCount: controller.members
-                              .where(
-                                (member) =>
-                                    member.channels.contains(channel.id),
-                              )
-                              .length,
-                          unread: controller.unreadFor(channel.id),
-                          onTap: () => controller.selectChannel(channel.id),
-                          onKey: () => showChannelKeySheet(
-                            context,
-                            controller,
-                            channelId: channel.id,
-                          ),
-                        ),
-                      );
-                    }),
-                    const SizedBox(height: 10),
-                    Text(
-                      'I canali aperti passano dal relay senza cifratura: chiunque sia connesso può ascoltare e parlare. Attiva una chiave solo per i canali riservati.',
-                      style: TacType.body(
-                        size: 10.5,
-                        color: TacColors.dim,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: Text('Reti disponibili', style: textTheme.titleMedium),
+            ),
+            Text(
+              '${channels.length}',
+              style: textTheme.labelLarge?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (channels.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: EmptyState(
+                icon: Icons.graphic_eq_rounded,
+                title: 'Nessun canale',
+                message: 'Crea una rete tattica e condividi la chiave con la squadra.',
+                action: FilledButton.tonalIcon(
+                  onPressed: () => _createChannel(context, controller),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Crea canale'),
                 ),
+              ),
+            ),
+          )
+        else
+          ...List.generate(channels.length, (index) {
+            final channel = channels[index];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _ChannelRow(
+                channel: channel,
+                index: index,
+                color: controller.channelColor(channel.id),
+                active: channel.id == controller.activeChannelId,
+                hasKey: controller.hasChannelKey(channel.id),
+                memberCount: controller.members
+                    .where((member) => member.channels.contains(channel.id))
+                    .length,
+                unread: controller.unreadFor(channel.id),
+                onTap: () => controller.selectChannel(channel.id),
+                onKey: () => showChannelKeySheet(
+                  context,
+                  controller,
+                  channelId: channel.id,
+                ),
+              ),
+            );
+          }),
+        const SizedBox(height: 10),
+        Text(
+          'I canali aperti passano dal relay senza cifratura: chiunque sia connesso può ascoltare e parlare. Attiva una chiave solo per i canali riservati.',
+          style: textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+          ),
         ),
       ],
     );
@@ -226,149 +229,113 @@ class _ChannelRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TacticalCard(
-      padding: EdgeInsets.zero,
-      onTap: onTap,
-      accent: active ? color : color.withValues(alpha: 0.45),
-      borderColor: active ? color.withValues(alpha: 0.7) : TacColors.line,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: active ? 0.14 : 0.05),
-                border: Border.all(
-                  color: color.withValues(alpha: active ? 0.8 : 0.35),
-                ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      color: active ? color.withValues(alpha: 0.08) : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: active
+              ? color.withValues(alpha: 0.75)
+              : scheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        contentPadding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: active ? 0.18 : 0.08),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Center(
+            child: Text(
+              (index + 1).toString().padLeft(2, '0'),
+              style: TacType.mono(
+                size: 13,
+                weight: FontWeight.w700,
+                color: color,
               ),
-              child: Center(
+            ),
+          ),
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                channel.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            if (active) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
                 child: Text(
-                  (index + 1).toString().padLeft(2, '0'),
-                  style: TacType.mono(
-                    size: 12,
-                    weight: FontWeight.w700,
+                  'ATTIVO',
+                  style: TextStyle(
+                    fontFamily: 'Roboto',
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.3,
                     color: color,
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          channel.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TacType.display(size: 20, letterSpacing: 1.2),
-                        ),
-                      ),
-                      if (active) ...[
-                        const SizedBox(width: 7),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          color: color,
-                          child: Text(
-                            'ATTIVO',
-                            style: TacType.mono(
-                              size: 6.5,
-                              weight: FontWeight.w700,
-                              color: TacColors.black,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (unread > 0) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          color: TacColors.amber,
-                          child: Text(
-                            '$unread',
-                            style: TacType.mono(
-                              size: 7,
-                              weight: FontWeight.w700,
-                              color: TacColors.black,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Text(
-                        channel.frequency,
-                        style: TacType.mono(size: 9, color: TacColors.amber),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(width: 6, height: 6, color: color),
-                      const SizedBox(width: 3),
-                      Text(
-                        ChannelPalette.nameAt(index),
-                        style: TacType.mono(
-                          size: 7,
-                          weight: FontWeight.w700,
-                          color: color,
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      Icon(
-                        Icons.people_outline_rounded,
-                        size: 11,
-                        color: TacColors.dim,
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        '$memberCount',
-                        style: TacType.mono(size: 8.5, color: TacColors.muted),
-                      ),
-                      const SizedBox(width: 9),
-                      Icon(
-                        hasKey
-                            ? Icons.lock_outline_rounded
-                            : Icons.lock_open_rounded,
-                        size: 11,
-                        color: hasKey ? TacColors.primary : TacColors.muted,
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        hasKey ? 'E2EE' : 'APERTO',
-                        style: TacType.mono(
-                          size: 7.5,
-                          weight: FontWeight.w700,
-                          color: hasKey ? TacColors.primary : TacColors.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+            ],
+            if (unread > 0) ...[
+              const SizedBox(width: 6),
+              Badge.count(
+                count: unread,
+                child: Icon(
+                  Icons.mark_chat_unread_outlined,
+                  size: 16,
+                  color: scheme.secondary,
+                ),
               ),
-            ),
-            IconButton(
-              onPressed: onKey,
-              icon: Icon(
-                hasKey ? Icons.qr_code_2_rounded : Icons.key_rounded,
-                size: 20,
-              ),
-              color: hasKey ? TacColors.primary : TacColors.amber,
-              tooltip: hasKey ? 'Condividi chiave' : 'Configura chiave',
-            ),
+            ],
           ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Row(
+            children: [
+              Text(
+                channel.frequency,
+                style: TacType.mono(size: 10, color: scheme.secondary),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${ChannelPalette.nameAt(index)} · $memberCount · ${hasKey ? 'E2EE' : 'APERTO'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        trailing: IconButton(
+          onPressed: onKey,
+          icon: Icon(
+            hasKey ? Icons.qr_code_2_rounded : Icons.key_rounded,
+            size: 20,
+          ),
+          color: hasKey ? scheme.primary : scheme.secondary,
+          tooltip: hasKey ? 'Condividi chiave' : 'Configura chiave',
         ),
       ),
     );
@@ -433,52 +400,55 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return AlertDialog(
       title: const Text('Nuovo canale'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Canale aperto: chi è connesso al relay può subito parlare. Potrai aggiungere una chiave AES in seguito.',
-            style: TacType.body(size: 12, color: TacColors.muted),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _name,
-            textCapitalization: TextCapitalization.characters,
-            autofocus: true,
-            style: TacType.mono(size: 13),
-            decoration: const InputDecoration(
-              labelText: 'NOME CANALE',
-              hintText: 'ES. ALPHA',
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _frequency,
-            keyboardType: TextInputType.text,
-            style: TacType.mono(size: 13),
-            decoration: const InputDecoration(
-              labelText: 'FREQUENZA',
-              hintText: '446.031',
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              _error!,
-              style: TacType.body(size: 11.5, color: TacColors.red),
+              'Canale aperto: chi è connesso al relay può subito parlare. Potrai aggiungere una chiave AES in seguito.',
+              style: theme.textTheme.bodySmall,
             ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              textCapitalization: TextCapitalization.characters,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Nome canale',
+                hintText: 'Es. ALPHA',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _frequency,
+              keyboardType: TextInputType.text,
+              decoration: const InputDecoration(
+                labelText: 'Frequenza',
+                hintText: '446.031',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(false),
           child: const Text('Annulla'),
         ),
-        TextButton(
+        FilledButton(
           onPressed: _busy ? null : _submit,
           child: Text(_busy ? 'Creazione…' : 'Crea'),
         ),

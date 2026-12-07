@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import type { Server as HttpsServer } from 'node:https';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { verifyDeviceToken } from './auth';
 import { clientMessageSchema } from './protocol';
@@ -60,7 +61,7 @@ export class RelayHub {
   private closed = false;
 
   constructor(
-    server: Server,
+    server: Server | HttpsServer,
     private readonly store: JsonStore,
     private readonly push: PushService,
     private readonly options: HubOptions,
@@ -124,6 +125,32 @@ export class RelayHub {
 
   announceChannel(channel: Channel): void {
     this.broadcast({ type: 'channel_created', channel });
+  }
+
+  /**
+   * Riallinea i canali delle connessioni e ripubblica la presenza dopo una
+   * modifica di operatore o canali: i dispositivi già online devono perdere
+   * i canali rimossi e acquisire quelli aggiunti senza rifare il pairing.
+   */
+  refreshPresence(): void {
+    for (const conn of this.conns.values()) {
+      const device = conn.device;
+      if (!device) {
+        continue;
+      }
+      const fresh = this.store.findDevice(device.id);
+      if (!fresh || fresh.revoked) {
+        conn.socket.close(4003, 'revoked');
+        continue;
+      }
+      conn.device = fresh;
+      conn.channels = new Set(
+        fresh.channels.filter((channelId) => Boolean(this.store.findChannel(channelId))),
+      );
+      if (this.isOnline(fresh.id)) {
+        this.broadcast({ type: 'presence', member: this.memberView(fresh) });
+      }
+    }
   }
 
   createSosFromDevice(
@@ -672,6 +699,8 @@ export class RelayHub {
   private memberView(device: Device): MemberView {
     return {
       deviceId: device.id,
+      operatorId: device.operatorId,
+      deviceName: device.name,
       callsign: device.callsign,
       role: device.role,
       online: this.isOnline(device.id),

@@ -1,4 +1,4 @@
-export const RELAY_VERSION = '1.0.0';
+export const RELAY_VERSION = '1.3.0';
 
 export interface RelayConfig {
   port: number;
@@ -11,6 +11,9 @@ export interface RelayConfig {
   fcmServiceAccount?: string;
   trustProxy: boolean;
   logLevel: string;
+  /** Certificato e chiave TLS per servire HTTPS direttamente dal relay. */
+  tlsCertFile?: string;
+  tlsKeyFile?: string;
 }
 
 function intEnv(value: string | undefined, fallback: number): number {
@@ -35,5 +38,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): RelayConfig
     fcmServiceAccount: env.FCM_SERVICE_ACCOUNT?.trim() || undefined,
     trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true',
     logLevel: env.LOG_LEVEL?.trim() || 'info',
+    tlsCertFile: env.TLS_CERT_FILE?.trim() || undefined,
+    tlsKeyFile: env.TLS_KEY_FILE?.trim() || undefined,
   };
 }

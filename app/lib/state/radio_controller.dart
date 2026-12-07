@@ -20,6 +20,7 @@ import '../core/format.dart';
 import '../models/app_settings.dart';
 import '../models/member.dart';
 import '../models/message.dart';
+import '../models/radio_notice.dart';
 import '../models/scanned_payload.dart';
 import '../models/session.dart';
 import '../models/sos_event.dart';
@@ -29,6 +30,7 @@ import '../services/audio_service.dart';
 import '../services/background_service.dart';
 import '../services/crypto_service.dart';
 import '../services/location_service.dart';
+import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/recording_service.dart';
 import '../services/radio_sfx.dart';
@@ -63,6 +65,7 @@ class RadioController extends ChangeNotifier {
   final LocationService _location = LocationService();
   final TrafficRecorder _recorder = TrafficRecorder();
   final BackgroundService _background = BackgroundService();
+  final NotificationService _localNotifications = NotificationService();
   final PushService _push;
   final bool _firebaseReady;
 
@@ -70,6 +73,12 @@ class RadioController extends ChangeNotifier {
   late final StreamSubscription<RelayConnectionState> _relayStatesSub;
   late final Timer _levelTimer;
   StreamSubscription<RemoteMessage>? _pushSubscription;
+  StreamSubscription<String?>? _pushTapSub;
+  StreamSubscription<String?>? _localTapSub;
+  Timer? _scanTimer;
+  bool _scanning = false;
+  bool _foreground = true;
+  int? _pendingTab;
 
   final ValueNotifier<double> level = ValueNotifier<double>(0);
 
@@ -116,6 +125,7 @@ class RadioController extends ChangeNotifier {
   bool _sirenMuted = false;
   bool _recordingEnabled = false;
   List<RecordingEntry> _recordings = <RecordingEntry>[];
+  List<RadioNotice> _notices = <RadioNotice>[];
   String? _openChannelId;
   String? _lastChatChannelId;
 
@@ -231,6 +241,27 @@ class RadioController extends ChangeNotifier {
   bool get radioSfxEnabled => _settings.radioSfx;
   String get mapStyle => _settings.mapStyle;
 
+  // Controlli del frontale radio -------------------------------------------------
+  bool get outputMuted => _settings.outputMuted;
+  double get volume => _settings.volume;
+  double get squelch => _settings.squelch;
+  bool get rogerBeep => _settings.rogerBeep;
+  bool get sideTone => _settings.sideTone;
+  bool get pttHold => _settings.pttHold;
+  bool get offlineMaps => _settings.offlineMaps;
+  bool get notificationsEnabled => _settings.notificationsEnabled;
+  bool get channelLocked => _settings.lockChannel;
+  bool get scanning => _scanning;
+  bool get isForeground => _foreground;
+
+  List<RadioNotice> get notices => List<RadioNotice>.unmodifiable(_notices);
+  int get unreadNotices => _notices.where((notice) => !notice.read).length;
+  int? takePendingTab() {
+    final pending = _pendingTab;
+    _pendingTab = null;
+    return pending;
+  }
+
   /// Canale tenuto aperto: resta in ascolto anche mentre si opera su un altro
   /// canale o si è su un'altra schermata dell'app.
   String? get openChannelId => _openChannelId;
@@ -297,6 +328,14 @@ class RadioController extends ChangeNotifier {
     try {
       _settings = await _storage.loadSettings();
       _recordingEnabled = _settings.recordingEnabled;
+      _notices = await _storage.loadNotices();
+      await _localNotifications.init();
+      _localTapSub ??= _localNotifications.taps.listen(_handleNotificationTap);
+      _pushTapSub ??= _push.taps.listen(_handleNotificationTap);
+      final launchPayload = _localNotifications.takeLaunchPayload();
+      if (launchPayload != null) {
+        _handleNotificationTap(launchPayload);
+      }
       _openChannelId = _settings.openChannelId;
       _lastChatChannelId = _settings.lastChatChannelId;
       _session = await _storage.loadSession();
@@ -425,7 +464,34 @@ class RadioController extends ChangeNotifier {
         debugPrint('Audio non inizializzato: $error');
       }
     }
-    await _relay.connect(baseUrl: session.server.baseUrl, token: session.token);
+    if (_audioReady) {
+      _audio.configureOutput(
+        muted: _settings.outputMuted,
+        volume: _settings.volume,
+        squelch: _settings.squelch,
+      );
+    }
+    // Le sessioni create prima della 1.3.0 possono avere un indirizzo http:
+    // vengono riallineate a HTTPS (il relay ora parla solo su TLS).
+    var baseUrl = session.server.baseUrl;
+    try {
+      final secure = normalizeBaseUrl(baseUrl);
+      if (secure != baseUrl) {
+        baseUrl = secure;
+        _session = session.copyWith(
+          server: ServerEndpoint(
+            name: session.server.name,
+            version: session.server.version,
+            baseUrl: secure,
+          ),
+        );
+        await _storage.saveSession(_session!);
+        _api = ApiClient(baseUrl: baseUrl, token: session.token);
+      }
+    } on FormatException {
+      /* sessione legacy non valida: la connessione fallirà con un avviso */
+    }
+    await _relay.connect(baseUrl: baseUrl, token: session.token);
   }
 
   // ---------------------------------------------------------------------------
@@ -433,6 +499,7 @@ class RadioController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void _handleRelayState(RelayConnectionState state) {
+    final wasAuthenticated = _authenticated;
     _connection = state;
     if (state == RelayConnectionState.disconnected ||
         state == RelayConnectionState.reconnecting) {
@@ -441,6 +508,13 @@ class RadioController extends ChangeNotifier {
       _audio.clearPlayback();
       if (_transmitting || _pttPressed) {
         unawaited(_stopLocalTransmit(notify: false));
+      }
+      if (wasAuthenticated && state == RelayConnectionState.disconnected) {
+        _addNotice(
+          kind: RadioNoticeKind.system,
+          title: 'Relay non raggiungibile',
+          body: 'La radio riproverà la connessione in automatico.',
+        );
       }
     }
     _notify();
@@ -554,6 +628,9 @@ class RadioController extends ChangeNotifier {
 
   Future<void> _postAuth() async {
     _sfx(RadioSfx.powerOn);
+    if (_settings.notificationsEnabled) {
+      unawaited(_localNotifications.requestPermission());
+    }
     if (Platform.isAndroid) {
       try {
         await Permission.notification.request();
@@ -897,7 +974,21 @@ class RadioController extends ChangeNotifier {
     if (stored.channelId != _activeChannelId) {
       _unread[stored.channelId] = (_unread[stored.channelId] ?? 0) + 1;
     }
-    _notify();
+    if (stored.fromDeviceId != myId) {
+      final channel = _channels.firstWhereOrNull(
+        (candidate) => candidate.id == stored.channelId,
+      );
+      _addNotice(
+        kind: RadioNoticeKind.message,
+        title: '${chat.fromCallsign} · ${channel?.name ?? 'CANALE'}',
+        body: chat.decryptFailed
+            ? 'Messaggio cifrato · chiave mancante'
+            : chat.text,
+        channelId: stored.channelId,
+      );
+    } else {
+      _notify();
+    }
   }
 
   Future<void> _replaceHistory(
@@ -1008,6 +1099,15 @@ class RadioController extends ChangeNotifier {
     _sfx(RadioSfx.sos);
     unawaited(_audio.startSiren());
     unawaited(HapticFeedback.heavyImpact());
+    _addNotice(
+      kind: RadioNoticeKind.sos,
+      title: 'SOS · ${event.callsign}',
+      body: event.message?.isNotEmpty == true
+          ? event.message!
+          : 'Richiesta di soccorso ricevuta.',
+      system: true,
+      critical: true,
+    );
     _setNotice(
       'SOS di ${event.callsign}. Posizione e acknowledge disponibili.',
     );
@@ -1031,9 +1131,14 @@ class RadioController extends ChangeNotifier {
   void _handleSosResolved(Map<String, dynamic> message) {
     final sosId = message['sosId']?.toString();
     if (_activeSos != null && _activeSos!.id == sosId) {
+      final callsign = _activeSos!.callsign;
       _activeSos = null;
       unawaited(_audio.stopSiren());
-      _notify();
+      _addNotice(
+        kind: RadioNoticeKind.sos,
+        title: 'SOS chiuso · $callsign',
+        body: 'Allarme gestito dal comando.',
+      );
     }
   }
 
@@ -1068,12 +1173,23 @@ class RadioController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> selectChannel(String channelId) async {
+  Future<void> selectChannel(
+    String channelId, {
+    bool keepScanning = false,
+  }) async {
     final channel = _channels.firstWhereOrNull(
       (candidate) => candidate.id == channelId,
     );
     if (channel == null) {
       return;
+    }
+    if (_settings.lockChannel && !keepScanning) {
+      _sfx(RadioSfx.error);
+      _setNotice('Ghiera canali bloccata. Sbloccala dalle impostazioni.');
+      return;
+    }
+    if (!keepScanning) {
+      _stopScan();
     }
     if (_pttPressed || _transmitting) {
       await endPtt();
@@ -1264,7 +1380,9 @@ class RadioController extends ChangeNotifier {
       'channelId': channelId,
       'priority': priority,
     });
-    _sfx(RadioSfx.pttPress);
+    if (_settings.sideTone) {
+      _sfx(RadioSfx.pttPress);
+    }
   }
 
   Future<void> endPtt() async {
@@ -1277,7 +1395,7 @@ class RadioController extends ChangeNotifier {
     if (channel != null && isConnected) {
       _relay.send({'type': 'ptt_end', 'channelId': channel});
     }
-    if (wasTransmitting) {
+    if (wasTransmitting && _settings.rogerBeep) {
       _sfx(RadioSfx.pttRelease);
     }
     await _stopLocalTransmit();
@@ -1640,6 +1758,233 @@ class RadioController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
+  // Controlli radio e notifiche
+  // ---------------------------------------------------------------------------
+
+  Future<void> _saveSettings() async {
+    await _storage.saveSettings(_settings);
+    _notify();
+  }
+
+  Future<void> setOutputMuted(bool muted) async {
+    _settings = _settings.copyWith(outputMuted: muted);
+    _audio.configureOutput(muted: muted);
+    if (!muted) {
+      _sfx(RadioSfx.pttPress);
+    }
+    _setNotice(muted ? 'Altoparlante muto.' : 'Altoparlante attivo.');
+    await _saveSettings();
+  }
+
+  Future<void> toggleOutputMuted() => setOutputMuted(!outputMuted);
+
+  Future<void> setVolume(double volume) async {
+    final value = volume.clamp(0.0, 1.0);
+    _settings = _settings.copyWith(volume: value);
+    _audio.configureOutput(volume: value);
+    await _saveSettings();
+  }
+
+  Future<void> setSquelch(double squelch) async {
+    final value = squelch.clamp(0.0, 1.0);
+    _settings = _settings.copyWith(squelch: value);
+    _audio.configureOutput(squelch: value);
+    await _saveSettings();
+  }
+
+  Future<void> setRogerBeep(bool enabled) async {
+    _settings = _settings.copyWith(rogerBeep: enabled);
+    await _saveSettings();
+  }
+
+  Future<void> setSideTone(bool enabled) async {
+    _settings = _settings.copyWith(sideTone: enabled);
+    if (enabled) {
+      _sfx(RadioSfx.pttPress);
+    }
+    await _saveSettings();
+  }
+
+  Future<void> setPttHold(bool enabled) async {
+    _settings = _settings.copyWith(pttHold: enabled);
+    _setNotice(
+      enabled
+          ? 'PTT a pressione continua.'
+          : 'PTT a scatto: un tocco per parlare, un altro per chiudere.',
+    );
+    await _saveSettings();
+  }
+
+  Future<void> setOfflineMaps(bool enabled) async {
+    _settings = _settings.copyWith(offlineMaps: enabled);
+    _setNotice(
+      enabled
+          ? 'Mappe offline: solo le tessere già scaricate.'
+          : 'Mappe online: scarica le tessere dalla rete.',
+    );
+    await _saveSettings();
+  }
+
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    _settings = _settings.copyWith(notificationsEnabled: enabled);
+    if (enabled) {
+      await _localNotifications.requestPermission();
+    }
+    await _saveSettings();
+  }
+
+  Future<void> setChannelLock(bool locked) async {
+    _settings = _settings.copyWith(lockChannel: locked);
+    if (locked) {
+      _stopScan();
+    }
+    _setNotice(locked ? 'Ghiera canali bloccata.' : 'Ghiera canali sbloccata.');
+    await _saveSettings();
+  }
+
+  void markNoticesRead() {
+    if (_notices.every((notice) => notice.read)) {
+      return;
+    }
+    _notices = _notices
+        .map((notice) => notice.read ? notice : notice.copyWith(read: true))
+        .toList(growable: false);
+    unawaited(_storage.saveNotices(_notices));
+    _notify();
+  }
+
+  Future<void> clearNotices() async {
+    _notices = <RadioNotice>[];
+    await _storage.saveNotices(_notices);
+    await _localNotifications.cancelAll();
+    _notify();
+  }
+
+  void _addNotice({
+    required RadioNoticeKind kind,
+    required String title,
+    required String body,
+    String? channelId,
+    bool system = true,
+    bool critical = false,
+  }) {
+    if (_disposed) {
+      return;
+    }
+    final notice = RadioNotice(
+      id: const Uuid().v4(),
+      title: title,
+      body: body,
+      at: DateTime.now(),
+      kind: kind,
+      channelId: channelId,
+    );
+    _notices = <RadioNotice>[notice, ..._notices];
+    if (_notices.length > 100) {
+      _notices = _notices.sublist(0, 100);
+    }
+    unawaited(_storage.saveNotices(_notices));
+    if (system && _settings.notificationsEnabled && !_foreground) {
+      final payload = kind == RadioNoticeKind.message && channelId != null
+          ? 'message|$channelId'
+          : kind.name;
+      unawaited(
+        _localNotifications.show(
+          id: DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
+          title: title,
+          body: body,
+          payload: payload,
+          critical: critical,
+        ),
+      );
+    }
+    _notify();
+  }
+
+  void _handleNotificationTap(String? payload) {
+    if (_disposed) {
+      return;
+    }
+    if (payload == null || payload.isEmpty) {
+      _pendingTab = 0;
+      _notify();
+      return;
+    }
+    final parts = payload.split('|');
+    final type = parts.first;
+    final channelId = parts.length > 1 ? parts[1] : null;
+    switch (type) {
+      case 'sos':
+      case 'sos_resolved':
+        _pendingTab = 2;
+        break;
+      case 'message':
+      case 'channel':
+        _pendingTab = 4;
+        if (channelId != null &&
+            _channels.any((channel) => channel.id == channelId)) {
+          unawaited(selectChannel(channelId));
+        }
+        break;
+      default:
+        _pendingTab = 0;
+    }
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scanner canali
+  // ---------------------------------------------------------------------------
+
+  void toggleScan() {
+    if (_scanning) {
+      _stopScan();
+      return;
+    }
+    if (_channels.length < 2) {
+      _setNotice('Servono almeno due canali per avviare la scansione.');
+      return;
+    }
+    if (_settings.lockChannel) {
+      _setNotice('Sblocca la ghiera canali per avviare la scansione.');
+      return;
+    }
+    _scanning = true;
+    _setNotice('Scansione canali attiva.');
+    _scanTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_scanning || _pttPressed || _transmitting || isBusy) {
+        return;
+      }
+      final current = _activeChannelId;
+      final index = _channels.indexWhere((channel) => channel.id == current);
+      final next = _channels[(index + 1) % _channels.length];
+      unawaited(selectChannel(next.id, keepScanning: true));
+    });
+    _notify();
+  }
+
+  void _stopScan() {
+    _scanTimer?.cancel();
+    _scanTimer = null;
+    if (_scanning) {
+      _scanning = false;
+      _notify();
+    }
+  }
+
+  Future<void> monitorSquelch() async {
+    if (_audioReady) {
+      _audio.configureOutput(squelch: 0);
+      _sfx(RadioSfx.rxStart);
+    }
+    _setNotice('Squelch aperto per 6 secondi.');
+    await Future<void>.delayed(const Duration(seconds: 6));
+    if (_audioReady) {
+      _audio.configureOutput(squelch: _settings.squelch);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Recording
   // ---------------------------------------------------------------------------
 
@@ -1687,15 +2032,24 @@ class RadioController extends ChangeNotifier {
   }
 
   void _onPushMessage(RemoteMessage message) {
-    if (_authenticated) {
-      return;
-    }
-    final type = message.data['type'];
+    final type = message.data['type']?.toString();
     if (type == 'sos') {
       _setNotice('Allarme SOS ricevuto. Apri l\'app per vedere la posizione.');
-    } else {
+    } else if (type == 'message') {
       _setNotice('Nuovo traffico cifrato ricevuto.');
     }
+    if (_authenticated) {
+      // Il WebSocket ha già consegnato l'evento: il push è solo un promemoria.
+      return;
+    }
+    _addNotice(
+      kind: type == 'sos' ? RadioNoticeKind.sos : RadioNoticeKind.message,
+      title: message.notification?.title ?? 'Tactical Radio',
+      body: message.notification?.body ?? 'Nuovo traffico sulla rete.',
+      channelId: message.data['channelId']?.toString(),
+      system: false,
+      critical: type == 'sos',
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1703,18 +2057,31 @@ class RadioController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> onAppPaused() async {
+    _foreground = false;
     if (_pttPressed || _transmitting) {
       await endPtt();
     }
+    // Il servizio in foreground (Android) e il canale audio (iOS) tengono
+    // viva la connessione; il watchdog si occupa del resto.
+    await _background.start();
   }
 
   Future<void> onAppResumed() async {
+    _foreground = true;
     if (_session == null) {
       return;
     }
-    if (!isConnected) {
-      await _startConnection();
+    if (_audioReady) {
+      _audio.configureOutput(
+        muted: _settings.outputMuted,
+        volume: _settings.volume,
+        squelch: _settings.squelch,
+      );
     }
+    if (!isConnected) {
+      await _relay.reconnectNow();
+    }
+    _notify();
   }
 
   void clearNotice() {
@@ -1744,12 +2111,17 @@ class RadioController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _levelTimer.cancel();
+    _scanTimer?.cancel();
     unawaited(_relayEventsSub.cancel());
     unawaited(_relayStatesSub.cancel());
+    unawaited(_pushTapSub?.cancel());
+    unawaited(_localTapSub?.cancel());
     final pushSubscription = _pushSubscription;
     if (pushSubscription != null) {
       unawaited(pushSubscription.cancel());
     }
+    unawaited(_localNotifications.dispose());
+    unawaited(_push.dispose());
     unawaited(_relay.dispose());
     unawaited(_audio.dispose());
     unawaited(_location.stop());

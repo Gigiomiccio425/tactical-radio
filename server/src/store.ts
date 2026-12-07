@@ -13,6 +13,7 @@ import type {
   Device,
   DeviceRole,
   GeoPoint,
+  Operator,
   PairingCode,
   PersistedState,
   ServerMeta,
@@ -27,6 +28,72 @@ const MAX_SOS_EVENTS = 200;
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/**
+ * Porta un archivio della 1.2 (solo dispositivi) al modello a operatori:
+ * ogni nominativo diventa un operatore e i dispositivi vengono collegati.
+ * Restituisce true se il file va riscritto.
+ */
+function migrateOperators(state: PersistedState): boolean {
+  let changed = false;
+  const byCallsign = new Map<string, Operator>();
+  for (const operator of state.operators) {
+    byCallsign.set(operator.callsign.toLowerCase(), operator);
+  }
+  const labelCount = new Map<string, number>();
+
+  for (const device of state.devices) {
+    let operator = device.operatorId
+      ? state.operators.find((candidate) => candidate.id === device.operatorId)
+      : undefined;
+
+    if (!operator) {
+      const key = device.callsign.toLowerCase();
+      operator = byCallsign.get(key);
+      if (!operator) {
+        operator = {
+          id: `op_${randomBytes(6).toString('hex')}`,
+          callsign: device.callsign,
+          role: device.role,
+          channels: [...(device.channels ?? [])],
+          createdAt: device.createdAt ?? nowIso(),
+        };
+        state.operators.push(operator);
+        byCallsign.set(key, operator);
+      }
+      device.operatorId = operator.id;
+      changed = true;
+    }
+
+    for (const channelId of device.channels ?? []) {
+      if (!operator.channels.includes(channelId)) {
+        operator.channels.push(channelId);
+        changed = true;
+      }
+    }
+    if (!device.name) {
+      const count = (labelCount.get(operator.id) ?? 0) + 1;
+      device.name = `Dispositivo ${count}`;
+      changed = true;
+    }
+    labelCount.set(operator.id, (labelCount.get(operator.id) ?? 0) + 1);
+    if (device.callsign !== operator.callsign || device.role !== operator.role) {
+      device.callsign = operator.callsign;
+      device.role = operator.role;
+      changed = true;
+    }
+    device.channels = [...operator.channels];
+  }
+
+  // Operatori senza dispositivi restano validi (possono ricevere un QR).
+  for (const operator of state.operators) {
+    if (operator.channels.length === 0) {
+      operator.channels = ['alpha'];
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function writeAtomic(file: string, contents: string, mode?: number): void {
@@ -88,6 +155,7 @@ export class JsonStore {
       const parsed = JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<PersistedState>;
       state = {
         version: 1,
+        operators: parsed.operators ?? [],
         devices: parsed.devices ?? [],
         channels: parsed.channels ?? [],
         messages: parsed.messages ?? [],
@@ -98,6 +166,7 @@ export class JsonStore {
       const createdAt = nowIso();
       state = {
         version: 1,
+        operators: [],
         devices: [],
         channels: [
           {
@@ -123,6 +192,15 @@ export class JsonStore {
         createdAt: nowIso(),
         createdBy: 'system',
       });
+    }
+
+    // Migrazione 1.2 -> 1.3: i dispositivi esistenti diventano operatori con
+    // un solo dispositivo. Le installazioni nuove partono già con il modello
+    // a operatori.
+    const migrated = migrateOperators(state);
+    writeAtomic(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+    if (migrated) {
+      console.info('[store] operatori migrati dai dispositivi esistenti');
     }
 
     return new JsonStore(dataDir, stateFile, metaFile, state, meta, metaIsNew);
@@ -154,7 +232,12 @@ export class JsonStore {
     }
   }
 
-  createPairingCode(callsign: string, role: DeviceRole, ttlMs: number): PairingCode {
+  createPairingCode(
+    callsign: string,
+    role: DeviceRole,
+    ttlMs: number,
+    options: { operatorId?: string; deviceName?: string } = {},
+  ): PairingCode {
     this.purgePairing();
     let code = '';
     do {
@@ -168,6 +251,8 @@ export class JsonStore {
       role,
       createdAt: nowIso(),
       expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+      ...(options.operatorId ? { operatorId: options.operatorId } : {}),
+      ...(options.deviceName ? { deviceName: options.deviceName.slice(0, 80) } : {}),
     };
     this.state.pairing.unshift(entry);
     this.persist();
@@ -200,27 +285,157 @@ export class JsonStore {
   }
 
   callsignExists(callsign: string): boolean {
-    return this.state.devices.some(
-      (device) => device.callsign.toLowerCase() === callsign.trim().toLowerCase(),
+    return this.state.operators.some(
+      (operator) => operator.callsign.toLowerCase() === callsign.trim().toLowerCase(),
     );
   }
 
-  createDevice(callsign: string, role: DeviceRole): Device {
+  findOperatorByCallsign(callsign: string): Operator | undefined {
+    return this.state.operators.find(
+      (operator) => operator.callsign.toLowerCase() === callsign.trim().toLowerCase(),
+    );
+  }
+
+  findOperator(id: string): Operator | undefined {
+    return this.state.operators.find((operator) => operator.id === id);
+  }
+
+  listOperators(): Operator[] {
+    return this.state.operators;
+  }
+
+  operatorForDevice(device: Device): Operator | undefined {
+    return this.findOperator(device.operatorId);
+  }
+
+  operatorsOfChannel(channelId: string): Operator[] {
+    return this.state.operators.filter((operator) => operator.channels.includes(channelId));
+  }
+
+  createOperator(callsign: string, role: DeviceRole, channels: string[] = ['alpha']): Operator {
     const normalized = callsign.trim().toUpperCase();
     if (this.callsignExists(normalized)) {
       throw new Error('callsign_taken');
     }
-    const device: Device = {
-      id: randomUUID(),
+    const validChannels = channels.filter((channel) => this.findChannel(channel));
+    const operator: Operator = {
+      id: `op_${randomBytes(6).toString('hex')}`,
       callsign: normalized,
       role,
+      channels: validChannels.length > 0 ? [...new Set(validChannels)] : ['alpha'],
+      createdAt: nowIso(),
+    };
+    this.state.operators.push(operator);
+    this.persist();
+    return operator;
+  }
+
+  updateOperator(
+    id: string,
+    patch: { callsign?: string; role?: DeviceRole; channels?: string[]; notes?: string },
+  ): Operator | undefined {
+    const operator = this.findOperator(id);
+    if (!operator) {
+      return undefined;
+    }
+    if (patch.callsign !== undefined) {
+      const normalized = patch.callsign.trim().toUpperCase();
+      const duplicate = this.state.operators.some(
+        (candidate) =>
+          candidate.id !== id && candidate.callsign.toLowerCase() === normalized.toLowerCase(),
+      );
+      if (duplicate) {
+        throw new Error('callsign_taken');
+      }
+      operator.callsign = normalized;
+    }
+    if (patch.role !== undefined) {
+      operator.role = patch.role;
+    }
+    if (patch.channels !== undefined) {
+      const valid = patch.channels.filter((channel) => this.findChannel(channel));
+      operator.channels = [...new Set(valid)];
+      if (operator.channels.length === 0) {
+        operator.channels = ['alpha'];
+      }
+    }
+    if (patch.notes !== undefined) {
+      const notes = patch.notes.trim();
+      if (notes) {
+        operator.notes = notes.slice(0, 240);
+      } else {
+        delete operator.notes;
+      }
+    }
+    for (const device of this.state.devices) {
+      if (device.operatorId === operator.id) {
+        device.callsign = operator.callsign;
+        device.role = operator.role;
+        device.channels = [...operator.channels];
+      }
+    }
+    this.persist();
+    return operator;
+  }
+
+  deleteOperator(id: string): boolean {
+    const operator = this.findOperator(id);
+    if (!operator) {
+      return false;
+    }
+    this.state.operators = this.state.operators.filter((candidate) => candidate.id !== id);
+    this.state.devices = this.state.devices.filter((device) => device.operatorId !== id);
+    // I QR ancora validi non devono poter ricreare l'operatore eliminato.
+    this.state.pairing = this.state.pairing.filter((entry) => entry.operatorId !== id);
+    this.persist();
+    return true;
+  }
+
+  devicesOfOperator(operatorId: string): Device[] {
+    return this.state.devices.filter((device) => device.operatorId === operatorId);
+  }
+
+  createDeviceForOperator(
+    operatorId: string,
+    name: string,
+    platform?: 'android' | 'ios',
+  ): Device {
+    const operator = this.findOperator(operatorId);
+    if (!operator) {
+      throw new Error('operator_not_found');
+    }
+    const count = this.devicesOfOperator(operatorId).length + 1;
+    const label = name.trim() || `Dispositivo ${count}`;
+    const device: Device = {
+      id: randomUUID(),
+      operatorId: operator.id,
+      name: label.slice(0, 80),
+      callsign: operator.callsign,
+      role: operator.role,
       createdAt: nowIso(),
       revoked: false,
-      channels: ['alpha'],
+      channels: [...operator.channels],
+      ...(platform ? { pushPlatform: platform } : {}),
     };
     this.state.devices.push(device);
     this.persist();
     return device;
+  }
+
+  /** Compatibilità con le installazioni precedenti al modello a operatori. */
+  createDevice(callsign: string, role: DeviceRole): Device {
+    const operator = this.createOperator(callsign, role);
+    return this.createDeviceForOperator(operator.id, 'Dispositivo 1');
+  }
+
+  deleteDevice(id: string): boolean {
+    const before = this.state.devices.length;
+    this.state.devices = this.state.devices.filter((device) => device.id !== id);
+    if (this.state.devices.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
   }
 
   findDevice(id: string): Device | undefined {
@@ -281,18 +496,40 @@ export class JsonStore {
 
   addChannelToDevice(deviceId: string, channelId: string): void {
     const device = this.findDevice(deviceId);
-    if (device && !device.channels.includes(channelId)) {
-      device.channels.push(channelId);
-      this.persist();
+    if (!device) {
+      return;
     }
+    const operator = this.findOperator(device.operatorId);
+    if (operator && !operator.channels.includes(channelId)) {
+      operator.channels.push(channelId);
+    }
+    // Il canale è dell'operatore: tutti i suoi dispositivi lo ricevono.
+    for (const candidate of this.state.devices) {
+      if (
+        candidate.operatorId === device.operatorId &&
+        !candidate.channels.includes(channelId)
+      ) {
+        candidate.channels.push(channelId);
+      }
+    }
+    this.persist();
   }
 
   removeChannelFromDevice(deviceId: string, channelId: string): void {
     const device = this.findDevice(deviceId);
-    if (device) {
-      device.channels = device.channels.filter((id) => id !== channelId);
-      this.persist();
+    if (!device) {
+      return;
     }
+    const operator = this.findOperator(device.operatorId);
+    if (operator) {
+      operator.channels = operator.channels.filter((id) => id !== channelId);
+    }
+    for (const candidate of this.state.devices) {
+      if (candidate.operatorId === device.operatorId) {
+        candidate.channels = candidate.channels.filter((id) => id !== channelId);
+      }
+    }
+    this.persist();
   }
 
   findChannel(id: string): Channel | undefined {

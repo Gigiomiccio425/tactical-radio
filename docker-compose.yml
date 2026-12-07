@@ -2,7 +2,7 @@ services:
   relay:
     build:
       context: ./server
-    image: tactical-radio-relay:1.0.0
+    image: tactical-radio-relay:1.3.0
     container_name: tactical-radio-relay
     restart: unless-stopped
     ports:
@@ -16,6 +16,10 @@ services:
       PAIRING_TTL_MINUTES: ${PAIRING_TTL_MINUTES:-15}
       TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
       FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-/data/fcm-service-account.json}
+      TLS_CERT_FILE: ${TLS_CERT_FILE:-}
+      TLS_KEY_FILE: ${TLS_KEY_FILE:-}
       TRUST_PROXY: "1"
     volumes:
       - ./data:/data
+      # Monta qui il certificato e la chiave TLS per servire HTTPS diretto.
+      # - ./certs:/certs:ro

@@ -1,13 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
-import '../core/theme.dart';
 import '../models/message.dart';
 import '../state/radio_controller.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/tac_header.dart';
 import 'sos_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -81,56 +79,92 @@ class _ChatScreenState extends State<ChatScreen> {
     final messages = controller.activeMessages;
     final hasKey = active != null && controller.hasChannelKey(active.id);
     final canSend = controller.isConnected && active != null;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     _scheduleScroll(messages);
 
     return Column(
       children: [
-        TacHeader(
-          title: 'Chat',
-          subtitle: active == null
-              ? 'Nessun canale'
-              : '${active.name} · ${active.frequency}',
-          actions: [
-            ConnectionBadge(
-              state: controller.relayState,
-              authenticated: controller.authenticated,
-              compact: true,
-            ),
-            IconButton(
-              onPressed: controller.sendLocationNow,
-              icon: const Icon(Icons.my_location_rounded, size: 19),
-              color: TacColors.amber,
-              tooltip: 'Invia posizione in chat',
-            ),
-            IconButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 6, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      active?.name ?? 'Nessun canale',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      active == null
+                          ? 'Seleziona un canale dalla Radio'
+                          : '${active.frequency} · ${hasKey ? 'AES-256' : 'APERTO'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
                 ),
               ),
-              icon: const Icon(Icons.sos_rounded, size: 20),
-              color: TacColors.red,
-              tooltip: 'SOS',
-            ),
-          ],
+              ConnectionBadge(
+                state: controller.relayState,
+                authenticated: controller.authenticated,
+                compact: true,
+              ),
+              IconButton(
+                tooltip: 'Invia posizione in chat',
+                onPressed: controller.sendLocationNow,
+                icon: const Icon(Icons.my_location_rounded, size: 20),
+                color: scheme.secondary,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                tooltip: 'SOS',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
+                  ),
+                ),
+                icon: const Icon(Icons.sos_rounded, size: 20),
+                color: scheme.error,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
         ),
+        const Divider(height: 1),
         Expanded(
           child: active == null
               ? const EmptyState(
                   icon: Icons.chat_bubble_outline_rounded,
                   title: 'Nessun canale',
-                  message: 'Seleziona un canale dalla schermata Radio.',
+                  message: 'Scegli un canale dalla schermata Radio per aprire la chat.',
                 )
               : messages.isEmpty
               ? EmptyState(
                   icon: Icons.forum_outlined,
                   title: 'Canale silenzioso',
                   message:
-                      'Canale aperto ${active.name}: scrivi per aprire il traffico con la squadra connessa.',
+                      'Scrivi il primo messaggio su ${active.name} per aprire il traffico.',
                 )
               : ListView.builder(
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
@@ -147,40 +181,22 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         if (canSend)
           SizedBox(
-            height: 38,
+            height: 48,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               itemCount: _replies.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
                 final reply = _replies[index];
-                return GestureDetector(
-                  onTap: () => _send(reply),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: TacColors.surface2,
-                      border: Border.all(color: TacColors.line),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.bolt_rounded,
-                          size: 12,
-                          color: TacColors.amber,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          reply,
-                          style: TacType.mono(size: 9, color: TacColors.muted),
-                        ),
-                      ],
-                    ),
+                return ActionChip(
+                  avatar: Icon(
+                    Icons.bolt_rounded,
+                    size: 16,
+                    color: scheme.secondary,
                   ),
+                  label: Text(reply),
+                  onPressed: () => _send(reply),
                 );
               },
             ),
@@ -209,22 +225,33 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final mine = message.isMine;
-    final width = MediaQuery.sizeOf(context).width * 0.78;
+    final width = MediaQuery.sizeOf(context).width * 0.8;
+    final bubbleColor = mine
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerHigh;
+    final onBubble = mine ? scheme.onPrimaryContainer : scheme.onSurface;
+    final muted = mine
+        ? scheme.onPrimaryContainer.withValues(alpha: 0.7)
+        : scheme.onSurfaceVariant;
+    final radius = Radius.circular(18);
+    final small = Radius.circular(6);
+
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         constraints: BoxConstraints(maxWidth: width),
         margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.fromLTRB(11, 8, 11, 7),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
         decoration: BoxDecoration(
-          color: mine
-              ? TacColors.primary.withValues(alpha: 0.09)
-              : TacColors.surface2,
-          border: Border.all(
-            color: mine
-                ? TacColors.primary.withValues(alpha: 0.35)
-                : TacColors.line,
+          color: bubbleColor,
+          borderRadius: BorderRadius.only(
+            topLeft: radius,
+            topRight: radius,
+            bottomLeft: mine ? radius : small,
+            bottomRight: mine ? small : radius,
           ),
         ),
         child: Column(
@@ -233,19 +260,21 @@ class _MessageBubble extends StatelessWidget {
             if (showCallsign)
               Row(
                 children: [
-                  Text(
-                    mine ? 'TU' : message.fromCallsign,
-                    style: TacType.mono(
-                      size: 8.5,
-                      weight: FontWeight.w700,
-                      color: mine ? TacColors.primary : TacColors.amber,
-                      letterSpacing: 0.5,
+                  Flexible(
+                    child: Text(
+                      mine ? 'Tu' : message.fromCallsign,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: mine ? onBubble : scheme.secondary,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Text(
                     formatClock(message.sentAt),
-                    style: TacType.mono(size: 7.5, color: TacColors.dim),
+                    style: theme.textTheme.labelSmall?.copyWith(color: muted),
                   ),
                 ],
               ),
@@ -253,19 +282,17 @@ class _MessageBubble extends StatelessWidget {
             if (message.decryptFailed)
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.lock_outline_rounded,
                     size: 14,
-                    color: TacColors.amber,
+                    color: scheme.error,
                   ),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
-                      'MESSAGGIO NON DECIFRABILE · CHIAVE MANCANTE',
-                      style: TacType.mono(
-                        size: 8.5,
-                        color: TacColors.amber,
-                        height: 1.5,
+                      'Messaggio non decifrabile · chiave mancante',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
                       ),
                     ),
                   ),
@@ -274,13 +301,12 @@ class _MessageBubble extends StatelessWidget {
             else
               Text(
                 message.text,
-                style: TacType.body(
-                  size: 13.5,
-                  color: TacColors.text,
-                  height: 1.4,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: onBubble,
+                  height: 1.35,
                 ),
               ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -288,13 +314,16 @@ class _MessageBubble extends StatelessWidget {
                   encrypted
                       ? Icons.lock_outline_rounded
                       : Icons.lock_open_rounded,
-                  size: 8,
-                  color: TacColors.dim,
+                  size: 12,
+                  color: muted,
                 ),
-                const SizedBox(width: 3),
+                const SizedBox(width: 4),
                 Text(
-                  encrypted ? 'AES-256' : 'APERTO',
-                  style: TacType.mono(size: 6.5, color: TacColors.dim),
+                  encrypted ? 'AES-256' : 'Aperto',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 9,
+                    color: muted,
+                  ),
                 ),
               ],
             ),
@@ -320,59 +349,66 @@ class _Composer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final hint = !connected ? 'Relay non connesso…' : 'Messaggio al canale…';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: TacColors.bgDeep.withValues(alpha: 0.96),
-        border: const Border(top: BorderSide(color: TacColors.line)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: TextField(
-              controller: controller,
-              enabled: enabled,
-              minLines: 1,
-              maxLines: 4,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) {
-                if (enabled) {
-                  onSend();
-                }
-              },
-              style: TacType.body(size: 13.5),
-              decoration: InputDecoration(
-                hintText: hint,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  enabled: enabled,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) {
+                    if (enabled) {
+                      onSend();
+                    }
+                  },
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    isDense: true,
+                    filled: true,
+                    fillColor: scheme.surfaceContainerHighest,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: scheme.primary),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: enabled ? onSend : null,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: enabled ? TacColors.primary : TacColors.surface2,
-                border: Border.all(
-                  color: enabled ? TacColors.primary : TacColors.line,
+              const SizedBox(width: 8),
+              IconButton.filled(
+                onPressed: enabled ? onSend : null,
+                icon: const Icon(Icons.arrow_upward_rounded, size: 21),
+                style: IconButton.styleFrom(
+                  fixedSize: const Size(48, 48),
+                  minimumSize: const Size(48, 48),
+                  padding: EdgeInsets.zero,
                 ),
               ),
-              child: Icon(
-                Icons.arrow_upward_rounded,
-                size: 21,
-                color: enabled ? TacColors.black : TacColors.dim,
-              ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
