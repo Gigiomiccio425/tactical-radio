@@ -34,7 +34,21 @@ class AudioService {
     if (_initialized) {
       return;
     }
+    // Lasciamo gestire la sessione audio all'app: il plugin `record` non deve
+    // riconfigurare la categoria/modalità (altrimenti ripristina una modalità
+    // di chiamata e l'uscita sull'auricolare).
+    await _recorder.ios?.manageAudioSession(false);
     final session = await AudioSession.instance;
+    // FlutterPcmSound.setup imposta la categoria su playAndRecord senza opzioni
+    // né modalità, cancellando defaultToSpeaker. Lo richiamiamo quindi DOPO,
+    // così la nostra configurazione (defaultMode + defaultToSpeaker) resta
+    // quella attiva e l'audio esce dall'altoparlante, non dall'auricolare.
+    await FlutterPcmSound.setup(
+      sampleRate: sampleRate,
+      channelCount: 1,
+      iosAudioCategory: IosAudioCategory.playAndRecord,
+      iosAllowBackgroundAudio: true,
+    );
     await session.configure(
       AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
@@ -55,16 +69,39 @@ class AudioService {
       ),
     );
     await session.setActive(true);
-    await FlutterPcmSound.setup(
-      sampleRate: sampleRate,
-      channelCount: 1,
-      iosAudioCategory: IosAudioCategory.playAndRecord,
-      iosAllowBackgroundAudio: true,
-    );
     await FlutterPcmSound.setFeedThreshold(1600);
     FlutterPcmSound.setFeedCallback(_onFeed);
     FlutterPcmSound.start();
+    // Riafferma la sessione dopo l'avvio del feed PCM: FlutterPcmSound può
+    // avere toccato la categoria/modalità durante lo start.
+    await _restoreAudioSession();
     _initialized = true;
+  }
+
+  /// Riafferma la modalità default e l'uscita su altoparlante su iOS.
+  Future<void> _restoreAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(
+        AudioSessionConfiguration(
+          avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+          avAudioSessionCategoryOptions:
+              AVAudioSessionCategoryOptions.allowBluetooth |
+              AVAudioSessionCategoryOptions.defaultToSpeaker,
+          avAudioSessionMode: AVAudioSessionMode.defaultMode,
+          androidAudioAttributes: const AndroidAudioAttributes(
+            contentType: AndroidAudioContentType.music,
+            flags: AndroidAudioFlags.none,
+            usage: AndroidAudioUsage.media,
+          ),
+          androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
+          androidWillPauseWhenDucked: false,
+        ),
+      );
+      await session.setActive(true);
+    } catch (error) {
+      debugPrint('Ripristino sessione audio fallito: $error');
+    }
   }
 
   /// Applica subito i controlli del frontale radio: mute, volume e squelch.
@@ -116,6 +153,10 @@ class AudioService {
         ),
       ),
     );
+    // Riafferma la modalità default e l'uscita su altoparlante DOPO l'avvio
+    // dello stream: `record` attiva la sessione durante startStream anche con
+    // manageAudioSession(false), ripristinando la modalità di chiamata.
+    await _restoreAudioSession();
     _micSubscription = stream.listen((chunk) {
       if (!_capturing) {
         return;
@@ -143,6 +184,9 @@ class AudioService {
     } catch (_) {
       /* recorder may already be stopped */
     }
+    // Ripristina la modalità default e l'uscita su altoparlante dopo la
+    // registrazione, così il playback non resta sull'auricolare.
+    await _restoreAudioSession();
   }
 
   /// Riproduce un effetto radio (sidetone PTT, roger beep, chirp canale).
