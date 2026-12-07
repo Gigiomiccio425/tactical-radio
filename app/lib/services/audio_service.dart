@@ -41,9 +41,10 @@ class AudioService {
         avAudioSessionCategoryOptions:
             AVAudioSessionCategoryOptions.allowBluetooth |
             AVAudioSessionCategoryOptions.defaultToSpeaker,
-        // Altoparlante multimediale: il parlato non deve uscire dalla
-        // capsula auricolare del telefono.
-        avAudioSessionMode: AVAudioSessionMode.videoChat,
+        // Modalità default: nessuna voice/video chat, così iOS non tratta
+        // l'audio come una chiamata e non mostra l'indicatore di chiamata.
+        // L'uscita su altoparlante è garantita da defaultToSpeaker.
+        avAudioSessionMode: AVAudioSessionMode.defaultMode,
         androidAudioAttributes: const AndroidAudioAttributes(
           contentType: AndroidAudioContentType.music,
           flags: AndroidAudioFlags.none,
