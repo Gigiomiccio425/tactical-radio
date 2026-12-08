@@ -35,72 +35,80 @@ class AudioService {
       return;
     }
     // Lasciamo gestire la sessione audio all'app: il plugin `record` non deve
-    // riconfigurare la categoria/modalità (altrimenti ripristina una modalità
-    // di chiamata e l'uscita sull'auricolare).
+    // riconfigurare la categoria/modalità.
     await _recorder.ios?.manageAudioSession(false);
-    final session = await AudioSession.instance;
-    // FlutterPcmSound.setup imposta la categoria su playAndRecord senza opzioni
-    // né modalità, cancellando defaultToSpeaker. Lo richiamiamo quindi DOPO,
-    // così la nostra configurazione (defaultMode + defaultToSpeaker) resta
-    // quella attiva e l'audio esce dall'altoparlante, non dall'auricolare.
+    // Il motore PCM parte in categoria playback: quando non si trasmette
+    // l'app è un ricevitore multimediale, non una chiamata. Il volume resta
+    // quello media e l'audio delle altre app continua a suonare.
     await FlutterPcmSound.setup(
       sampleRate: sampleRate,
       channelCount: 1,
-      iosAudioCategory: IosAudioCategory.playAndRecord,
+      iosAudioCategory: IosAudioCategory.playback,
       iosAllowBackgroundAudio: true,
     );
-    await session.configure(
-      AudioSessionConfiguration(
-        avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
-        avAudioSessionCategoryOptions:
-            AVAudioSessionCategoryOptions.allowBluetooth |
-            AVAudioSessionCategoryOptions.defaultToSpeaker,
-        // Modalità default: nessuna voice/video chat, così iOS non tratta
-        // l'audio come una chiamata e non mostra l'indicatore di chiamata.
-        // L'uscita su altoparlante è garantita da defaultToSpeaker.
-        avAudioSessionMode: AVAudioSessionMode.defaultMode,
-        androidAudioAttributes: const AndroidAudioAttributes(
-          contentType: AndroidAudioContentType.music,
-          flags: AndroidAudioFlags.none,
-          usage: AndroidAudioUsage.media,
-        ),
-        androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
-        androidWillPauseWhenDucked: false,
-      ),
-    );
+    await _configurePlaybackSession();
+    final session = await AudioSession.instance;
     await session.setActive(true);
     await FlutterPcmSound.setFeedThreshold(1600);
     FlutterPcmSound.setFeedCallback(_onFeed);
     FlutterPcmSound.start();
-    // Riafferma la sessione dopo l'avvio del feed PCM: FlutterPcmSound può
-    // avere toccato la categoria/modalità durante lo start.
-    await _restoreAudioSession();
     _initialized = true;
   }
 
-  /// Riafferma la modalità default e l'uscita su altoparlante su iOS.
-  Future<void> _restoreAudioSession() async {
+  /// Sessione da ricevitore multimediale: categoria playback su iOS, usage
+  /// media e focus "transient may duck" su Android. Non interrompe le altre
+  /// app e non attiva il volume/indicatore da chiamata.
+  Future<void> _configurePlaybackSession() async {
     try {
       final session = await AudioSession.instance;
       await session.configure(
         AudioSessionConfiguration(
-          avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+          avAudioSessionCategory: AVAudioSessionCategory.playback,
           avAudioSessionCategoryOptions:
-              AVAudioSessionCategoryOptions.allowBluetooth |
-              AVAudioSessionCategoryOptions.defaultToSpeaker,
+              AVAudioSessionCategoryOptions.mixWithOthers |
+              AVAudioSessionCategoryOptions.allowBluetoothA2dp,
           avAudioSessionMode: AVAudioSessionMode.defaultMode,
           androidAudioAttributes: const AndroidAudioAttributes(
             contentType: AndroidAudioContentType.music,
             flags: AndroidAudioFlags.none,
             usage: AndroidAudioUsage.media,
           ),
-          androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
+          androidAudioFocusGainType:
+              AndroidAudioFocusGainType.gainTransientMayDuck,
           androidWillPauseWhenDucked: false,
         ),
       );
-      await session.setActive(true);
     } catch (error) {
-      debugPrint('Ripristino sessione audio fallito: $error');
+      debugPrint('Sessione audio di riproduzione non applicata: $error');
+    }
+  }
+
+  /// Sessione per il PTT: playAndRecord serve al microfono, ma resta in
+  /// modalità default (niente voice/video chat), esce dall'altoparlante e
+  /// lascia suonare le altre app.
+  Future<void> _configureCaptureSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(
+        AudioSessionConfiguration(
+          avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+          avAudioSessionCategoryOptions:
+              AVAudioSessionCategoryOptions.defaultToSpeaker |
+              AVAudioSessionCategoryOptions.mixWithOthers |
+              AVAudioSessionCategoryOptions.allowBluetoothA2dp,
+          avAudioSessionMode: AVAudioSessionMode.defaultMode,
+          androidAudioAttributes: const AndroidAudioAttributes(
+            contentType: AndroidAudioContentType.music,
+            flags: AndroidAudioFlags.none,
+            usage: AndroidAudioUsage.media,
+          ),
+          androidAudioFocusGainType:
+              AndroidAudioFocusGainType.gainTransientMayDuck,
+          androidWillPauseWhenDucked: false,
+        ),
+      );
+    } catch (error) {
+      debugPrint('Sessione audio di cattura non applicata: $error');
     }
   }
 
@@ -137,6 +145,9 @@ class AudioService {
     }
     _micBuffer.clear();
     _capturing = true;
+    // Passa alla sessione di cattura prima di aprire il microfono: il plugin
+    // `record` non deve gestire la sessione né rubare il focus audio.
+    await _configureCaptureSession();
     final stream = await _recorder.startStream(
       const RecordConfig(
         encoder: AudioEncoder.pcm16bits,
@@ -146,17 +157,26 @@ class AudioService {
         echoCancel: true,
         noiseSuppress: true,
         streamBufferSize: frameBytes,
-        // Forza l'uscita su altoparlante durante il PTT (Android).
+        // `record` non deve richiedere il focus audio: ci pensa audio_session
+        // con un focus temporaneo che al massimo abbassa le altre app.
+        audioInterruption: AudioInterruptionMode.none,
+        // Niente HFP/auricolare da chiamata: solo uscita multimediale A2DP.
+        iosConfig: IosRecordConfig(
+          categoryOptions: [
+            IosAudioCategoryOption.defaultToSpeaker,
+            IosAudioCategoryOption.allowBluetoothA2DP,
+            IosAudioCategoryOption.mixWithOthers,
+          ],
+        ),
+        // Sorgente microfono normale: niente modalità comunicazione Android.
         androidConfig: AndroidRecordConfig(
-          speakerphone: true,
-          audioSource: AndroidAudioSource.voiceCommunication,
+          audioSource: AndroidAudioSource.mic,
+          audioManagerMode: AudioManagerMode.modeNormal,
+          manageBluetooth: false,
+          speakerphone: false,
         ),
       ),
     );
-    // Riafferma la modalità default e l'uscita su altoparlante DOPO l'avvio
-    // dello stream: `record` attiva la sessione durante startStream anche con
-    // manageAudioSession(false), ripristinando la modalità di chiamata.
-    await _restoreAudioSession();
     _micSubscription = stream.listen((chunk) {
       if (!_capturing) {
         return;
@@ -184,9 +204,9 @@ class AudioService {
     } catch (_) {
       /* recorder may already be stopped */
     }
-    // Ripristina la modalità default e l'uscita su altoparlante dopo la
-    // registrazione, così il playback non resta sull'auricolare.
-    await _restoreAudioSession();
+    // Torna alla sessione multimediale dopo la registrazione, così il
+    // playback non resta nella categoria da chiamata.
+    await _configurePlaybackSession();
   }
 
   /// Riproduce un effetto radio (sidetone PTT, roger beep, chirp canale).
