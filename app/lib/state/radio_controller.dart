@@ -18,6 +18,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../core/channel_colors.dart';
 import '../core/format.dart';
 import '../models/app_settings.dart';
+import '../models/incident.dart';
 import '../models/member.dart';
 import '../models/message.dart';
 import '../models/radio_notice.dart';
@@ -87,6 +88,7 @@ class RadioController extends ChangeNotifier {
   AppSettings _settings = AppSettings.defaults();
   bool _booting = true;
   bool _bootstrapped = false;
+  bool _previewMode = false;
   bool _pairing = false;
   String? _pairError;
   String? _notice;
@@ -118,6 +120,21 @@ class RadioController extends ChangeNotifier {
   Future<void> _txChain = Future<void>.value();
   Future<void> _audioChain = Future<void>.value();
   Future<void> _messageChain = Future<void>.value();
+  Future<void> _directMessageChain = Future<void>.value();
+  Future<void> _directAudioChain = Future<void>.value();
+
+  /// Conversazioni 1:1 indicizzate per dispositivo peer.
+  final Map<String, List<DirectChatMessage>> _directMessages =
+      <String, List<DirectChatMessage>>{};
+  final Map<String, int> _directUnread = <String, int>{};
+  String? _activeDirectId;
+  bool _directPressed = false;
+  bool _directTransmitting = false;
+  String? _directPendingPeer;
+  String? _directTalkerPeer;
+  String? _directTalkerCallsign;
+
+  List<Incident> _incidents = <Incident>[];
 
   LatLng? _ownLocation;
   DateTime? _ownLocationAt;
@@ -142,11 +159,18 @@ class RadioController extends ChangeNotifier {
   String? get notice => _notice;
   RelayConnectionState get relayState => _connection;
   bool get authenticated => _authenticated;
-  bool get isConnected => _authenticated && _relay.isConnected;
+  bool get isConnected => _previewMode || (_authenticated && _relay.isConnected);
+  bool get previewMode => _previewMode;
   bool get audioReady => _audioReady;
   bool get firebaseReady => _firebaseReady;
   bool get pushRegistered => _pushRegistered;
   bool get isCommander => _session?.device.isCommander ?? false;
+  bool get isDispatcher => _session?.device.isDispatcher ?? false;
+  bool get canDispatch => isCommander || isDispatcher;
+  String get myRole => _session?.device.role ?? 'operator';
+  String get myRoleLabel => isCommander
+      ? 'COMANDANTE'
+      : (isDispatcher ? 'DISPATCHER' : 'OPERATORE');
   String get callsign => _session?.device.callsign ?? '—';
   String? get myId => _session?.device.id;
 
@@ -175,6 +199,51 @@ class RadioController extends ChangeNotifier {
   List<ChatMessage> get activeMessages => List<ChatMessage>.unmodifiable(
     _messagesByChannel[_activeChannelId] ?? const [],
   );
+
+  String? get activeDirectId => _activeDirectId;
+  Member? get activeDirectPeer {
+    final id = _activeDirectId;
+    return id == null
+        ? null
+        : _members.values.firstWhereOrNull((member) => member.deviceId == id);
+  }
+
+  List<DirectChatMessage> directMessagesFor(String peerId) =>
+      List<DirectChatMessage>.unmodifiable(
+        _directMessages[peerId] ?? const <DirectChatMessage>[],
+      );
+
+  int directUnreadFor(String peerId) => _directUnread[peerId] ?? 0;
+  int get directUnreadTotal =>
+      _directUnread.values.fold(0, (total, value) => total + value);
+
+  List<Incident> get incidents => List<Incident>.unmodifiable(_incidents);
+  List<Incident> get activeIncidents =>
+      _incidents.where((incident) => incident.isOpen).toList(growable: false);
+  Incident? findIncident(String id) {
+    for (final incident in _incidents) {
+      if (incident.id == id) {
+        return incident;
+      }
+    }
+    return null;
+  }
+
+  List<Incident> incidentsForDevice(String deviceId) => _incidents
+      .where((incident) => incident.assignedDeviceIds.contains(deviceId))
+      .toList(growable: false);
+
+  List<Incident> openIncidentsForDevice(String deviceId) =>
+      incidentsForDevice(deviceId)
+          .where((incident) => incident.isOpen)
+          .toList(growable: false);
+
+  bool get directPttPressed => _directPressed;
+  bool get directTransmitting => _directTransmitting;
+  String? get directPendingPeer => _directPendingPeer;
+  bool get directIncoming => _directTalkerPeer != null;
+  String? get directTalkerPeerId => _directTalkerPeer;
+  String? get directTalkerCallsign => _directTalkerCallsign;
   List<Member> get activeMembers {
     final id = _activeChannelId;
     if (id == null) {
@@ -318,6 +387,76 @@ class RadioController extends ChangeNotifier {
   bool hasChannelKey(String channelId) => _ciphers.containsKey(channelId);
   String? channelKey(String channelId) => _ciphers[channelId]?.keyBase64;
 
+  /// Stato fittizio per i test di layout (screenshot). Non apre rete, audio o
+  /// storage: serve solo a disegnare le schermate con dati realistici.
+  @visibleForTesting
+  void seedPreview({
+    required String myId,
+    required String callsign,
+    required List<TacticalChannel> channels,
+    required List<Member> members,
+    String? activeChannelId,
+    Map<String, List<ChatMessage>> channelMessages = const {},
+    Map<String, List<DirectChatMessage>> directMessages = const {},
+    String? activeDirectId,
+    String? directTalkerPeerId,
+    String? directTalkerCallsign,
+    List<Incident> incidents = const [],
+    LatLng? ownLocation,
+    String role = 'commander',
+  }) {
+    _session = Session(
+      token: 'preview-token',
+      device: DeviceProfile(
+        id: myId,
+        callsign: callsign,
+        role: role,
+        channels: channels.map((channel) => channel.id).toList(),
+      ),
+      server: const ServerEndpoint(
+        name: 'FIELD DEMO',
+        version: '1.6.0',
+        baseUrl: 'https://relay.demo',
+      ),
+    );
+    _channels = channels;
+    _members
+      ..clear()
+      ..addEntries(members.map((member) => MapEntry(member.deviceId, member)));
+    _joined
+      ..clear()
+      ..addAll(channels.map((channel) => channel.id));
+    _activeChannelId = activeChannelId ?? channels.firstOrNull?.id;
+    _lastChatChannelId = _activeChannelId;
+    _openChannelId = _activeChannelId;
+    _messagesByChannel
+      ..clear()
+      ..addAll(
+        channelMessages.map(
+          (key, value) => MapEntry(key, <ChatMessage>[...value]),
+        ),
+      );
+    _directMessages
+      ..clear()
+      ..addAll(
+        directMessages.map(
+          (key, value) => MapEntry(key, <DirectChatMessage>[...value]),
+        ),
+      );
+    _activeDirectId = activeDirectId;
+    _directTalkerPeer = directTalkerPeerId;
+    _directTalkerCallsign = directTalkerCallsign;
+    _incidents = <Incident>[...incidents]..sort(_compareIncidents);
+    _ownLocation = ownLocation;
+    _ownLocationAt = ownLocation == null ? null : DateTime.now();
+    _connection = RelayConnectionState.connected;
+    _authenticated = true;
+    _previewMode = true;
+    _booting = false;
+    _bootstrapped = true;
+    _notify();
+  }
+
   // ---------------------------------------------------------------------------
   // Boot & pairing
   // ---------------------------------------------------------------------------
@@ -414,10 +553,20 @@ class RadioController extends ChangeNotifier {
     _session = null;
     _api = null;
     _authenticated = false;
+    _previewMode = false;
     _connection = RelayConnectionState.disconnected;
     _channels = <TacticalChannel>[];
     _members.clear();
     _messagesByChannel.clear();
+    _directMessages.clear();
+    _directUnread.clear();
+    _activeDirectId = null;
+    _directPressed = false;
+    _directTransmitting = false;
+    _directPendingPeer = null;
+    _directTalkerPeer = null;
+    _directTalkerCallsign = null;
+    _incidents = <Incident>[];
     _ciphers.clear();
     _unread.clear();
     _joined.clear();
@@ -509,6 +658,11 @@ class RadioController extends ChangeNotifier {
       if (_transmitting || _pttPressed) {
         unawaited(_stopLocalTransmit(notify: false));
       }
+      if (_directPressed || _directTransmitting) {
+        unawaited(_stopDirectLocalTransmit(notify: false));
+      }
+      _directTalkerPeer = null;
+      _directTalkerCallsign = null;
       if (wasAuthenticated && state == RelayConnectionState.disconnected) {
         _addNotice(
           kind: RadioNoticeKind.system,
@@ -566,6 +720,28 @@ class RadioController extends ChangeNotifier {
       case 'message':
         _enqueueMessage(message);
         break;
+      case 'direct_message':
+        _enqueueDirectMessage(message);
+        break;
+      case 'direct_history':
+        _applyDirectHistory(message);
+        break;
+      case 'direct_ptt_start':
+        _handleDirectPttStart(message);
+        break;
+      case 'direct_ptt_end':
+        _handleDirectPttEnd(message);
+        break;
+      case 'direct_audio':
+        _enqueueDirectAudio(message);
+        break;
+      case 'incident_created':
+      case 'incident_updated':
+        _applyIncident(message);
+        break;
+      case 'dispatch_broadcast':
+        _handleDispatchBroadcast(message);
+        break;
       case 'sos':
         _handleSos(message);
         break;
@@ -612,6 +788,11 @@ class RadioController extends ChangeNotifier {
               return MapEntry(member.deviceId, member);
             }),
       );
+    _incidents = (message['incidents'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(Incident.fromJson)
+        .toList();
+    _incidents.sort(_compareIncidents);
     final deviceChannels = _session!.device.channels;
     _joined
       ..clear()
@@ -810,11 +991,16 @@ class RadioController extends ChangeNotifier {
           level.value = value.clamp(0.0, 1.0);
         },
       );
-      if (!_transmitting) {
+      if (!_transmitting && !_directTransmitting) {
         await _audio.stopCapture();
       }
     } catch (error) {
       _setNotice('Microfono non avviato: $error');
+      final peer = _directPendingPeer;
+      if (peer != null && isConnected) {
+        _relay.send({'type': 'direct_ptt_end', 'toDeviceId': peer});
+      }
+      await _stopDirectLocalTransmit(notify: false);
       final channel = _pendingChannel ?? _activeChannelId;
       if (channel != null && isConnected) {
         _relay.send({'type': 'ptt_end', 'channelId': channel});
@@ -899,6 +1085,13 @@ class RadioController extends ChangeNotifier {
   void _handleServerError(Map<String, dynamic> message) {
     final code = message['code']?.toString() ?? 'error';
     if (code == 'not_transmitting' || code == 'rate_limited') {
+      return;
+    }
+    if (code == 'busy' || code == 'offline' || code == 'unknown_device') {
+      if (_directPressed || _directTransmitting) {
+        unawaited(_stopDirectLocalTransmit(notify: false));
+      }
+      _setNotice(message['message']?.toString() ?? 'Errore del relay.');
       return;
     }
     _setNotice(message['message']?.toString() ?? 'Errore del relay.');
@@ -988,6 +1181,603 @@ class RadioController extends ChangeNotifier {
       );
     } else {
       _notify();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dispatch: chiamate, unità e comunicazioni
+  // ---------------------------------------------------------------------------
+
+  Future<bool> createIncident({
+    required String title,
+    required IncidentCategory category,
+    required IncidentPriority priority,
+    String? summary,
+    LatLng? point,
+    String? locationLabel,
+  }) async {
+    if (!canDispatch) {
+      _setNotice('Solo la centrale può aprire una chiamata.');
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final clean = title.trim();
+    if (clean.isEmpty) {
+      return false;
+    }
+    final cleanSummary = summary?.trim();
+    final cleanLocation = locationLabel?.trim();
+    final sent = _relay.send({
+      'type': 'incident_create',
+      'title': clean,
+      'category': category.code,
+      'priority': priority.code,
+      if (cleanSummary != null && cleanSummary.isNotEmpty)
+        'summary': cleanSummary,
+      if (point != null) 'lat': point.latitude,
+      if (point != null) 'lng': point.longitude,
+      if (cleanLocation != null && cleanLocation.isNotEmpty)
+        'locationLabel': cleanLocation,
+    });
+    if (!sent) {
+      _setNotice('Apertura chiamata non riuscita.');
+    }
+    return sent;
+  }
+
+  Future<bool> changeIncidentStatus(
+    String incidentId,
+    IncidentStatus status,
+  ) async {
+    return _sendIncidentUpdate(incidentId, status: status);
+  }
+
+  Future<bool> setIncidentPriority(
+    String incidentId,
+    IncidentPriority priority,
+  ) async {
+    return _sendIncidentUpdate(incidentId, priority: priority);
+  }
+
+  Future<bool> _sendIncidentUpdate(
+    String incidentId, {
+    IncidentStatus? status,
+    IncidentPriority? priority,
+  }) async {
+    if (!canDispatch) {
+      _setNotice('Solo la centrale può aggiornare una chiamata.');
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final sent = _relay.send({
+      'type': 'incident_update',
+      'incidentId': incidentId,
+      if (status != null) 'status': status.code,
+      if (priority != null) 'priority': priority.code,
+    });
+    if (!sent) {
+      _setNotice('Aggiornamento non riuscito.');
+    }
+    return sent;
+  }
+
+  Future<bool> assignIncident(String incidentId, List<String> deviceIds) async {
+    if (!canDispatch) {
+      _setNotice('Solo la centrale può assegnare le unità.');
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final sent = _relay.send({
+      'type': 'incident_assign',
+      'incidentId': incidentId,
+      'deviceIds': deviceIds,
+    });
+    if (!sent) {
+      _setNotice('Assegnazione non riuscita.');
+    }
+    return sent;
+  }
+
+  Future<bool> addIncidentNote(String incidentId, String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) {
+      return false;
+    }
+    if (!canDispatch) {
+      _setNotice('Solo la centrale può scrivere nella cronologia.');
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final sent = _relay.send({
+      'type': 'incident_note',
+      'incidentId': incidentId,
+      'text': clean,
+    });
+    if (!sent) {
+      _setNotice('Nota non inviata.');
+    }
+    return sent;
+  }
+
+  Future<bool> broadcastDispatch(String text) async {
+    final clean = text.trim();
+    if (clean.length < 2) {
+      return false;
+    }
+    if (!canDispatch) {
+      _setNotice('Solo la centrale può trasmettere a tutte le unità.');
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final sent = _relay.send({
+      'type': 'dispatch_broadcast',
+      'text': clean,
+    });
+    if (!sent) {
+      _setNotice('Comunicazione non inviata.');
+    }
+    return sent;
+  }
+
+  /// Invia le coordinate della chiamata a tutte le unità assegnate, in chat
+  /// diretta. Restituisce quante unità hanno ricevuto il messaggio.
+  Future<int> sendIncidentCoordinates(Incident incident) async {
+    final point = incident.point;
+    if (point == null || incident.assignedDeviceIds.isEmpty) {
+      _setNotice('Nessuna coordinata o unità assegnata.');
+      return 0;
+    }
+    final lat = point.latitude.toStringAsFixed(6);
+    final lng = point.longitude.toStringAsFixed(6);
+    final text =
+        'CHIAMATA ${incident.id} · ${incident.title}\n'
+        '${incident.location}\n'
+        'https://maps.google.com/?q=$lat,$lng';
+    var delivered = 0;
+    for (final deviceId in incident.assignedDeviceIds) {
+      if (await sendDirectMessage(deviceId, text)) {
+        delivered += 1;
+      }
+    }
+    if (delivered > 0) {
+      _setNotice('Coordinate inviate a $delivered unità.');
+    }
+    return delivered;
+  }
+
+  void _applyIncident(Map<String, dynamic> message) {
+    final json = message['incident'];
+    if (json is! Map<String, dynamic>) {
+      return;
+    }
+    final incident = Incident.fromJson(json);
+    final index = _incidents.indexWhere((entry) => entry.id == incident.id);
+    final before = index >= 0 ? _incidents[index] : null;
+    if (index >= 0) {
+      _incidents[index] = incident;
+    } else {
+      _incidents.add(incident);
+    }
+    _incidents.sort(_compareIncidents);
+    final isNew = before == null;
+    final wasAssigned =
+        before != null &&
+        before.isOpen &&
+        before.assignedDeviceIds.contains(myId);
+    final nowAssigned =
+        incident.isOpen && incident.assignedDeviceIds.contains(myId);
+    if (isNew && canDispatch) {
+      _addNotice(
+        kind: RadioNoticeKind.system,
+        title: 'NUOVA CHIAMATA · ${incident.id}',
+        body: '${incident.title} · ${incident.location}',
+        critical: incident.priority == IncidentPriority.p1,
+      );
+      _setNotice('NUOVA CHIAMATA · ${incident.title}');
+      unawaited(HapticFeedback.heavyImpact());
+      return;
+    }
+    if (nowAssigned && !wasAssigned) {
+      _addNotice(
+        kind: RadioNoticeKind.system,
+        title: 'ASSEGNAZIONE · ${incident.id}',
+        body: '${incident.title} · ${incident.location}',
+        critical: incident.priority == IncidentPriority.p1,
+      );
+      _setNotice('ASSEGNAZIONE · ${incident.title}');
+      unawaited(HapticFeedback.heavyImpact());
+      return;
+    }
+    _notify();
+  }
+
+  void _handleDispatchBroadcast(Map<String, dynamic> message) {
+    final text = message['text']?.toString().trim() ?? '';
+    if (text.isEmpty) {
+      return;
+    }
+    final callsign = message['fromCallsign']?.toString() ?? 'CENTRALE';
+    _addNotice(
+      kind: RadioNoticeKind.system,
+      title: 'COMUNICAZIONE · $callsign',
+      body: text,
+    );
+    _setNotice('$callsign · $text');
+  }
+
+  int _compareIncidents(Incident a, Incident b) {
+    if (a.isOpen != b.isOpen) {
+      return a.isOpen ? -1 : 1;
+    }
+    final priority = a.priority.index.compareTo(b.priority.index);
+    if (priority != 0) {
+      return priority;
+    }
+    return b.createdAt.compareTo(a.createdAt);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Chat e PTT diretti 1:1
+  // ---------------------------------------------------------------------------
+
+  Future<void> openDirectChat(String peerId) async {
+    _activeDirectId = peerId;
+    _directUnread[peerId] = 0;
+    _notify();
+    if (isConnected) {
+      _relay.send({
+        'type': 'direct_history',
+        'toDeviceId': peerId,
+        'limit': 60,
+      });
+    }
+  }
+
+  void closeDirectChat([String? peerId]) {
+    if (peerId != null && _activeDirectId != peerId) {
+      return;
+    }
+    _activeDirectId = null;
+    _notify();
+  }
+
+  Future<bool> sendDirectMessage(String peerId, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return false;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return false;
+    }
+    final peer = _members.values.firstWhereOrNull(
+      (member) => member.deviceId == peerId,
+    );
+    if (peer == null) {
+      _setNotice('Operatore non trovato.');
+      return false;
+    }
+    final envelope = EncryptedEnvelope.plain(
+      utf8.encode(
+        jsonEncode({
+          'text': trimmed,
+          'at': DateTime.now().toIso8601String(),
+        }),
+      ),
+    );
+    final sent = _relay.send({
+      'type': 'direct_message',
+      'toDeviceId': peerId,
+      'envelope': envelope.toJson(),
+    });
+    if (!sent) {
+      _setNotice('Invio diretto non riuscito.');
+      return false;
+    }
+    _directUnread[peerId] = 0;
+    return true;
+  }
+
+  void _enqueueDirectMessage(Map<String, dynamic> message) {
+    _directMessageChain = _directMessageChain.then((_) async {
+      try {
+        await _processDirectMessage(message);
+      } catch (error) {
+        debugPrint('Messaggio diretto scartato: $error');
+      }
+    });
+  }
+
+  Future<void> _processDirectMessage(Map<String, dynamic> message) async {
+    final json = message['message'];
+    if (json is! Map<String, dynamic>) {
+      return;
+    }
+    final stored = StoredDirectMessage.fromJson(json);
+    final chat = await _decryptDirect(stored);
+    final peerId = stored.peerFor(myId);
+    if (peerId.isEmpty) {
+      return;
+    }
+    final list = _directMessages.putIfAbsent(
+      peerId,
+      () => <DirectChatMessage>[],
+    );
+    if (list.any((candidate) => candidate.id == chat.id)) {
+      return;
+    }
+    list.add(chat);
+    list.sort((a, b) => a.sentAt.compareTo(b.sentAt));
+    if (list.length > 200) {
+      list.removeRange(0, list.length - 200);
+    }
+    if (!chat.isMine && _activeDirectId != peerId) {
+      _directUnread[peerId] = (_directUnread[peerId] ?? 0) + 1;
+      _addNotice(
+        kind: RadioNoticeKind.message,
+        title: '${stored.fromCallsign} · DIRETTO',
+        body: chat.decryptFailed
+            ? 'Messaggio diretto non leggibile'
+            : chat.text,
+      );
+    } else {
+      _notify();
+    }
+  }
+
+  Future<DirectChatMessage> _decryptDirect(StoredDirectMessage stored) async {
+    try {
+      if (!stored.envelope.isPlain) {
+        throw StateError('Messaggio diretto non cifrato con chiave');
+      }
+      final clear = utf8.decode(stored.envelope.plainBytes);
+      var text = clear;
+      try {
+        final decoded = jsonDecode(clear);
+        if (decoded is Map<String, dynamic> && decoded['text'] is String) {
+          text = decoded['text'] as String;
+        }
+      } catch (_) {
+        /* payload legacy in chiaro */
+      }
+      return DirectChatMessage(
+        id: stored.id,
+        peerId: stored.peerFor(myId),
+        fromDeviceId: stored.fromDeviceId,
+        fromCallsign: stored.fromCallsign,
+        sentAt: stored.sentAt,
+        text: text,
+        isMine: stored.fromDeviceId == myId,
+      );
+    } catch (_) {
+      return DirectChatMessage(
+        id: stored.id,
+        peerId: stored.peerFor(myId),
+        fromDeviceId: stored.fromDeviceId,
+        fromCallsign: stored.fromCallsign,
+        sentAt: stored.sentAt,
+        text: '',
+        isMine: stored.fromDeviceId == myId,
+        decryptFailed: true,
+      );
+    }
+  }
+
+  void _applyDirectHistory(Map<String, dynamic> message) {
+    final peerId = message['toDeviceId']?.toString() ??
+        message['peerId']?.toString();
+    if (peerId == null) {
+      return;
+    }
+    final stored = (message['messages'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(StoredDirectMessage.fromJson)
+        .toList();
+    _directMessageChain = _directMessageChain.then((_) async {
+      final list = _directMessages.putIfAbsent(
+        peerId,
+        () => <DirectChatMessage>[],
+      );
+      final known = {for (final item in list) item.id};
+      for (final entry in stored) {
+        if (known.contains(entry.id)) {
+          continue;
+        }
+        final chat = await _decryptDirect(entry);
+        list.add(chat);
+        known.add(chat.id);
+      }
+      list.sort((a, b) => a.sentAt.compareTo(b.sentAt));
+      if (list.length > 200) {
+        list.removeRange(0, list.length - 200);
+      }
+      _notify();
+    });
+  }
+
+  Future<void> beginDirectPtt(String peerId) async {
+    if (_directPressed || _directTransmitting) {
+      return;
+    }
+    if (!isConnected) {
+      _setNotice('Relay non connesso.');
+      return;
+    }
+    final peer = _members.values.firstWhereOrNull(
+      (member) => member.deviceId == peerId,
+    );
+    if (peer == null || !peer.online) {
+      _setNotice('Operatore non in linea.');
+      return;
+    }
+    if (!_audioReady) {
+      _setNotice('Audio non disponibile su questo dispositivo.');
+      return;
+    }
+    if (_pttPressed || _transmitting) {
+      await endPtt();
+    }
+    _directPressed = true;
+    _directPendingPeer = peerId;
+    _notify();
+    final allowed = await _audio.ensureMicPermission();
+    if (!_directPressed) {
+      return;
+    }
+    if (!allowed) {
+      _directPressed = false;
+      _directPendingPeer = null;
+      _notify();
+      _setNotice('Autorizza il microfono per parlare.');
+      return;
+    }
+    if (!isConnected) {
+      _directPressed = false;
+      _directPendingPeer = null;
+      _notify();
+      _setNotice('Connessione persa.');
+      return;
+    }
+    _relay.send({
+      'type': 'direct_ptt_start',
+      'toDeviceId': peerId,
+    });
+    if (_settings.sideTone) {
+      _sfx(RadioSfx.pttPress);
+    }
+  }
+
+  Future<void> endDirectPtt() async {
+    if (!_directPressed && !_directTransmitting) {
+      return;
+    }
+    final wasTransmitting = _directTransmitting;
+    final peer = _directPendingPeer;
+    _directPressed = false;
+    if (peer != null && isConnected) {
+      _relay.send({'type': 'direct_ptt_end', 'toDeviceId': peer});
+    }
+    if (wasTransmitting && _settings.rogerBeep) {
+      _sfx(RadioSfx.pttRelease);
+    }
+    await _stopDirectLocalTransmit();
+  }
+
+  Future<void> _stopDirectLocalTransmit({bool notify = true}) async {
+    _directPressed = false;
+    _directTransmitting = false;
+    _directPendingPeer = null;
+    level.value = 0;
+    try {
+      await _audio.stopCapture();
+    } catch (_) {
+      /* ignore */
+    }
+    unawaited(WakelockPlus.disable());
+    if (notify) {
+      _notify();
+    }
+  }
+
+  void _handleDirectPttStart(Map<String, dynamic> message) {
+    final from = message['fromDeviceId']?.toString();
+    final to = message['toDeviceId']?.toString();
+    final callsign = message['callsign']?.toString() ?? 'SCONOSCIUTO';
+    if (from == null || to == null) {
+      return;
+    }
+    if (from == myId) {
+      if (_directPendingPeer != null && _directPendingPeer != to) {
+        return;
+      }
+      _directPressed = true;
+      _directTransmitting = true;
+      _directPendingPeer = to;
+      _notify();
+      unawaited(_startCapture());
+      unawaited(WakelockPlus.enable());
+      unawaited(HapticFeedback.mediumImpact());
+      return;
+    }
+    if (to != myId) {
+      return;
+    }
+    if (_directTalkerPeer != null && _directTalkerPeer != from) {
+      return;
+    }
+    _directTalkerPeer = from;
+    _directTalkerCallsign = callsign;
+    _sfx(RadioSfx.rxStart);
+    if (_activeDirectId != from) {
+      _setNotice('Chiamata diretta da $callsign');
+    }
+    _notify();
+  }
+
+  void _handleDirectPttEnd(Map<String, dynamic> message) {
+    final from = message['fromDeviceId']?.toString();
+    if (from == null) {
+      return;
+    }
+    if (from == myId) {
+      final wasTransmitting = _directTransmitting;
+      unawaited(_stopDirectLocalTransmit());
+      if (wasTransmitting && _settings.rogerBeep) {
+        _sfx(RadioSfx.pttRelease);
+      }
+      return;
+    }
+    if (from != _directTalkerPeer) {
+      return;
+    }
+    _directTalkerPeer = null;
+    _directTalkerCallsign = null;
+    _notify();
+  }
+
+  void _enqueueDirectAudio(Map<String, dynamic> message) {
+    _directAudioChain = _directAudioChain.then((_) async {
+      try {
+        await _processDirectAudio(message);
+      } catch (error) {
+        debugPrint('Audio diretto scartato: $error');
+      }
+    });
+  }
+
+  Future<void> _processDirectAudio(Map<String, dynamic> message) async {
+    final from = message['from']?.toString();
+    if (from == null || from != _directTalkerPeer) {
+      return;
+    }
+    final envelopeJson = message['envelope'];
+    if (envelopeJson is! Map<String, dynamic>) {
+      return;
+    }
+    final envelope = EncryptedEnvelope.fromJson(envelopeJson);
+    if (!envelope.isPlain) {
+      return;
+    }
+    final pcm = envelope.plainBytes;
+    _audio.enqueuePlayback(pcm, source: from);
+    level.value = max(level.value, AudioService.estimateLevel(pcm));
+    if (_recordingEnabled) {
+      unawaited(_recorder.append(pcm));
     }
   }
 
@@ -1341,6 +2131,10 @@ class RadioController extends ChangeNotifier {
     if (_pttPressed || _transmitting) {
       return;
     }
+    if (_directPressed || _directTransmitting) {
+      _setNotice('Chiamata diretta in corso.');
+      return;
+    }
     if (!isConnected || channelId == null) {
       _setNotice('Relay non connesso.');
       return;
@@ -1429,6 +2223,24 @@ class RadioController extends ChangeNotifier {
   }
 
   Future<void> _sendPcm(Uint8List pcm) async {
+    if (_directTransmitting) {
+      final peer = _directPendingPeer;
+      if (!isConnected || peer == null) {
+        return;
+      }
+      // La voce diretta usa l'envelope in chiaro: il relay la consegna solo
+      // al peer, ma non è cifrata end-to-end come i canali con chiave.
+      _relay.send({
+        'type': 'direct_audio',
+        'toDeviceId': peer,
+        'seq': _audioSeq++,
+        'envelope': EncryptedEnvelope.plain(pcm).toJson(),
+      });
+      if (_recordingEnabled) {
+        unawaited(_recorder.append(pcm));
+      }
+      return;
+    }
     final channelId = _activeChannelId;
     if (!_transmitting || channelId == null) {
       return;
@@ -1673,7 +2485,7 @@ class RadioController extends ChangeNotifier {
     if (event == null || !isConnected) {
       return;
     }
-    if (event.deviceId == myId || isCommander) {
+    if (event.deviceId == myId || canDispatch) {
       _relay.send({'type': 'sos_resolve', 'sosId': event.id});
     } else {
       _setNotice('Solo il creatore o un comandante può chiudere il SOS.');
@@ -2058,6 +2870,9 @@ class RadioController extends ChangeNotifier {
 
   Future<void> onAppPaused() async {
     _foreground = false;
+    if (_directPressed || _directTransmitting) {
+      await endDirectPtt();
+    }
     if (_pttPressed || _transmitting) {
       await endPtt();
     }

@@ -1272,12 +1272,18 @@ class _RosterSheet extends StatelessWidget {
                                                   ),
                                                 ),
                                               ),
-                                              if (member.isCommander) ...[
+                                              if (member.isDispatch) ...[
                                                 const SizedBox(width: 5),
-                                                const Icon(
-                                                  Icons.military_tech_rounded,
+                                                Icon(
+                                                  member.isCommander
+                                                      ? Icons
+                                                            .military_tech_rounded
+                                                      : Icons
+                                                            .support_agent_rounded,
                                                   size: 12,
-                                                  color: TacColors.amber,
+                                                  color: member.isCommander
+                                                      ? TacColors.amber
+                                                      : TacColors.blue,
                                                 ),
                                               ],
                                               if (sos) ...[
@@ -1480,7 +1486,6 @@ class _SelectedMemberCard extends StatelessWidget {
               context,
               controller,
               member,
-              onMessage: onOpenChat,
             ),
             icon: const Icon(Icons.info_outline_rounded, size: 18),
             color: TacColors.muted,

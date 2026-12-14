@@ -16,6 +16,11 @@ import type {
   Operator,
   PairingCode,
   PersistedState,
+  DirectMessage,
+  Incident,
+  IncidentCategory,
+  IncidentPriority,
+  IncidentStatus,
   ServerMeta,
   SosEvent,
   StoredMessage,
@@ -24,7 +29,14 @@ import type {
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_MESSAGES_PER_CHANNEL = 200;
 const MAX_MESSAGES_TOTAL = 4000;
+const MAX_DIRECT_MESSAGES = 2000;
+const MAX_INCIDENTS = 300;
+const MAX_INCIDENT_NOTES = 200;
 const MAX_SOS_EVENTS = 200;
+
+/** Postazione web della centrale: un dispositivo reale del relay. */
+export const CONSOLE_OPERATOR_ID = 'console-operator';
+export const CONSOLE_DEVICE_ID = 'console-station';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -159,6 +171,8 @@ export class JsonStore {
         devices: parsed.devices ?? [],
         channels: parsed.channels ?? [],
         messages: parsed.messages ?? [],
+        directMessages: parsed.directMessages ?? [],
+        incidents: parsed.incidents ?? [],
         sos: parsed.sos ?? [],
         pairing: parsed.pairing ?? [],
       };
@@ -178,6 +192,8 @@ export class JsonStore {
           },
         ],
         messages: [],
+        directMessages: [],
+        incidents: [],
         sos: [],
         pairing: [],
       };
@@ -395,6 +411,60 @@ export class JsonStore {
     return this.state.devices.filter((device) => device.operatorId === operatorId);
   }
 
+  /**
+   * Crea (una volta sola) la postazione operatore della console web. È un
+   * dispositivo dispatcher come gli altri: riceve presenza, chiamate CAD e
+   * chat/PTT diretti, ma non richiede un QR di pairing.
+   */
+  ensureConsoleStation(): Device {
+    let changed = false;
+    let operator = this.findOperator(CONSOLE_OPERATOR_ID);
+    if (!operator) {
+      const callsign = this.callsignExists('CENTRALE') ? 'CENTRALE WEB' : 'CENTRALE';
+      operator = {
+        id: CONSOLE_OPERATOR_ID,
+        callsign,
+        role: 'dispatcher',
+        channels: ['alpha'],
+        createdAt: nowIso(),
+        notes: 'Postazione web del relay',
+      };
+      this.state.operators.push(operator);
+      changed = true;
+    }
+
+    let device = this.findDevice(CONSOLE_DEVICE_ID);
+    if (!device) {
+      device = {
+        id: CONSOLE_DEVICE_ID,
+        operatorId: operator.id,
+        name: 'Console web',
+        callsign: operator.callsign,
+        role: 'dispatcher',
+        createdAt: nowIso(),
+        revoked: false,
+        channels: [...operator.channels],
+      };
+      this.state.devices.push(device);
+      changed = true;
+    } else {
+      if (device.revoked) {
+        device.revoked = false;
+        changed = true;
+      }
+      if (device.callsign !== operator.callsign || device.role !== operator.role) {
+        device.callsign = operator.callsign;
+        device.role = operator.role;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.persist();
+    }
+    return device;
+  }
+
   createDeviceForOperator(
     operatorId: string,
     name: string,
@@ -595,6 +665,192 @@ export class JsonStore {
     return this.state.messages
       .filter((message) => message.channelId === channelId)
       .slice(-limit);
+  }
+
+  addDirectMessage(input: {
+    fromDeviceId: string;
+    toDeviceId: string;
+    fromCallsign: string;
+    envelope: { nonce: string; ciphertext: string };
+  }): DirectMessage {
+    const message: DirectMessage = {
+      id: randomUUID(),
+      fromDeviceId: input.fromDeviceId,
+      toDeviceId: input.toDeviceId,
+      fromCallsign: input.fromCallsign,
+      sentAt: nowIso(),
+      envelope: input.envelope,
+    };
+    this.state.directMessages.push(message);
+    if (this.state.directMessages.length > MAX_DIRECT_MESSAGES) {
+      this.state.directMessages = this.state.directMessages.slice(-MAX_DIRECT_MESSAGES);
+    }
+    this.persist();
+    return message;
+  }
+
+  /** Storico di una conversazione 1:1, in entrambe le direzioni. */
+  directMessagesFor(firstDeviceId: string, secondDeviceId: string, limit = 60): DirectMessage[] {
+    return this.state.directMessages
+      .filter(
+        (message) =>
+          (message.fromDeviceId === firstDeviceId && message.toDeviceId === secondDeviceId) ||
+          (message.fromDeviceId === secondDeviceId && message.toDeviceId === firstDeviceId),
+      )
+      .slice(-limit);
+  }
+
+  createIncident(
+    input: {
+      title: string;
+      category: IncidentCategory;
+      priority: IncidentPriority;
+      summary?: string;
+      lat?: number;
+      lng?: number;
+      locationLabel?: string;
+    },
+    author: { id: string; callsign: string },
+  ): Incident {
+    let highest = 0;
+    for (const incident of this.state.incidents) {
+      const match = /^CAD-(\d+)$/.exec(incident.id);
+      if (match) {
+        highest = Math.max(highest, Number(match[1]));
+      }
+    }
+    const now = nowIso();
+    const incident: Incident = {
+      id: `CAD-${String(highest + 1).padStart(3, '0')}`,
+      title: input.title.trim().slice(0, 120),
+      category: input.category,
+      priority: input.priority,
+      status: 'new',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: author.id,
+      createdByCallsign: author.callsign,
+      assignedDeviceIds: [],
+      notes: [],
+      ...(input.summary?.trim() ? { summary: input.summary.trim().slice(0, 1000) } : {}),
+      ...(input.lat !== undefined ? { lat: input.lat } : {}),
+      ...(input.lng !== undefined ? { lng: input.lng } : {}),
+      ...(input.locationLabel?.trim()
+        ? { locationLabel: input.locationLabel.trim().slice(0, 120) }
+        : {}),
+    };
+    this.state.incidents.unshift(incident);
+    this.state.incidents = this.state.incidents.slice(0, MAX_INCIDENTS);
+    this.persist();
+    return incident;
+  }
+
+  listIncidents(): Incident[] {
+    return this.state.incidents;
+  }
+
+  findIncident(id: string): Incident | undefined {
+    return this.state.incidents.find((incident) => incident.id === id);
+  }
+
+  updateIncident(
+    id: string,
+    patch: {
+      title?: string;
+      priority?: IncidentPriority;
+      status?: IncidentStatus;
+      summary?: string;
+      lat?: number;
+      lng?: number;
+      locationLabel?: string;
+    },
+  ): Incident | undefined {
+    const incident = this.findIncident(id);
+    if (!incident) {
+      return undefined;
+    }
+    if (patch.title !== undefined) {
+      incident.title = patch.title.trim().slice(0, 120);
+    }
+    if (patch.priority !== undefined) {
+      incident.priority = patch.priority;
+    }
+    if (patch.status !== undefined) {
+      incident.status = patch.status;
+    }
+    if (patch.summary !== undefined) {
+      const summary = patch.summary.trim();
+      if (summary) {
+        incident.summary = summary.slice(0, 1000);
+      } else {
+        delete incident.summary;
+      }
+    }
+    if (patch.lat !== undefined && patch.lng !== undefined) {
+      incident.lat = patch.lat;
+      incident.lng = patch.lng;
+    }
+    if (patch.locationLabel !== undefined) {
+      const label = patch.locationLabel.trim();
+      if (label) {
+        incident.locationLabel = label.slice(0, 120);
+      } else {
+        delete incident.locationLabel;
+      }
+    }
+    incident.updatedAt = nowIso();
+    this.persist();
+    return incident;
+  }
+
+  assignIncident(id: string, deviceIds: string[]): Incident | undefined {
+    const incident = this.findIncident(id);
+    if (!incident) {
+      return undefined;
+    }
+    incident.assignedDeviceIds = [
+      ...new Set(
+        deviceIds.filter((deviceId) => {
+          const device = this.findDevice(deviceId);
+          return Boolean(device && !device.revoked);
+        }),
+      ),
+    ];
+    if (incident.status === 'new' && incident.assignedDeviceIds.length > 0) {
+      incident.status = 'assigned';
+    } else if (
+      incident.status === 'assigned' &&
+      incident.assignedDeviceIds.length === 0
+    ) {
+      incident.status = 'new';
+    }
+    incident.updatedAt = nowIso();
+    this.persist();
+    return incident;
+  }
+
+  addIncidentNote(
+    id: string,
+    author: { id: string; callsign: string },
+    text: string,
+  ): Incident | undefined {
+    const incident = this.findIncident(id);
+    if (!incident) {
+      return undefined;
+    }
+    incident.notes.push({
+      id: randomUUID(),
+      authorDeviceId: author.id,
+      authorCallsign: author.callsign,
+      text: text.trim().slice(0, 500),
+      at: nowIso(),
+    });
+    if (incident.notes.length > MAX_INCIDENT_NOTES) {
+      incident.notes = incident.notes.slice(-MAX_INCIDENT_NOTES);
+    }
+    incident.updatedAt = nowIso();
+    this.persist();
+    return incident;
   }
 
   addSos(input: {

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/theme.dart';
+
 import '../core/format.dart';
 import '../models/member.dart';
 import '../state/radio_controller.dart';
@@ -110,7 +112,6 @@ class TeamScreen extends StatelessWidget {
                   context,
                   controller,
                   member,
-                  onMessage: onOpenChat,
                 ),
               ),
             ),
@@ -177,12 +178,16 @@ class _MyStatusCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (member.isCommander) ...[
+                      if (member.isDispatch) ...[
                         const SizedBox(width: 4),
                         Icon(
-                          Icons.military_tech_rounded,
+                          member.isCommander
+                              ? Icons.military_tech_rounded
+                              : Icons.support_agent_rounded,
                           size: 15,
-                          color: scheme.secondary,
+                          color: member.isCommander
+                              ? scheme.secondary
+                              : TacColors.blue,
                         ),
                       ],
                     ],
@@ -199,7 +204,11 @@ class _MyStatusCard extends StatelessWidget {
                         style: theme.textTheme.labelSmall,
                       ),
                       Text(
-                        controller.isCommander ? 'Comandante' : 'Operatore',
+                        controller.isCommander
+                            ? 'Comandante'
+                            : (controller.isDispatcher
+                                  ? 'Dispatcher'
+                                  : 'Operatore'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -297,12 +306,14 @@ class _MemberRow extends StatelessWidget {
                 style: theme.textTheme.titleMedium,
               ),
             ),
-            if (member.isCommander) ...[
+            if (member.isDispatch) ...[
               const SizedBox(width: 6),
               Icon(
-                Icons.military_tech_rounded,
+                member.isCommander
+                    ? Icons.military_tech_rounded
+                    : Icons.support_agent_rounded,
                 size: 15,
-                color: scheme.secondary,
+                color: member.isCommander ? scheme.secondary : TacColors.blue,
               ),
             ],
           ],

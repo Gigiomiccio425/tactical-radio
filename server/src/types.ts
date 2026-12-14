@@ -1,4 +1,4 @@
-export type DeviceRole = 'operator' | 'commander';
+export type DeviceRole = 'operator' | 'commander' | 'dispatcher';
 
 export type TacticalStatus = '10-8' | '10-6' | '10-7' | 'code-3' | 'code-4';
 
@@ -62,6 +62,15 @@ export interface StoredMessage {
   envelope: Envelope;
 }
 
+export interface DirectMessage {
+  id: string;
+  fromDeviceId: string;
+  toDeviceId: string;
+  fromCallsign: string;
+  sentAt: string;
+  envelope: Envelope;
+}
+
 export interface SosEvent {
   id: string;
   deviceId: string;
@@ -75,6 +84,36 @@ export interface SosEvent {
   acknowledgedBy: string[];
   resolvedBy?: string;
   resolvedAt?: string;
+}
+
+export type IncidentPriority = 'P1' | 'P2' | 'P3';
+export type IncidentStatus = 'new' | 'assigned' | 'enroute' | 'onscene' | 'closed';
+export type IncidentCategory = 'medical' | 'fire' | 'security' | 'traffic' | 'other';
+
+export interface IncidentNote {
+  id: string;
+  authorDeviceId: string;
+  authorCallsign: string;
+  text: string;
+  at: string;
+}
+
+export interface Incident {
+  id: string;
+  title: string;
+  category: IncidentCategory;
+  priority: IncidentPriority;
+  status: IncidentStatus;
+  summary?: string;
+  lat?: number;
+  lng?: number;
+  locationLabel?: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  createdByCallsign: string;
+  assignedDeviceIds: string[];
+  notes: IncidentNote[];
 }
 
 export interface PairingCode {
@@ -95,6 +134,8 @@ export interface PersistedState {
   devices: Device[];
   channels: Channel[];
   messages: StoredMessage[];
+  directMessages: DirectMessage[];
+  incidents: Incident[];
   sos: SosEvent[];
   pairing: PairingCode[];
 }

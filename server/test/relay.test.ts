@@ -22,11 +22,11 @@ class TestClient {
   private readonly inbox = new Map<string, any[]>();
   private waiters: ClientWaiter[] = [];
 
-  constructor(token: string) {
+  constructor(first: string | Record<string, unknown>) {
     this.ws = new WebSocket(baseUrl.replace(/^http/, 'ws') + '/ws');
     this.opened = new Promise<void>((resolve, reject) => {
       this.ws.once('open', () => {
-        this.send({ type: 'auth', token });
+        this.send(typeof first === 'string' ? { type: 'auth', token: first } : first);
         resolve();
       });
       this.ws.once('error', reject);
@@ -313,6 +313,333 @@ describe('relay tattico', () => {
     alfa.client.send({ type: 'audio', channelId: 'alpha', seq: 2, envelope: plainEnvelope });
     const stillOnAir = await bravo.client.next('audio');
     expect(stillOnAir.envelope).toEqual(plainEnvelope);
+  });
+
+  it('consegna messaggi e PTT diretti solo al peer', async () => {
+    const alfa = await connectDevice('ALFA-DIRECT');
+    const bravo = await connectDevice('BRAVO-DIRECT');
+    const charlie = await connectDevice('CHARLIE-DIRECT');
+
+    const plainEnvelope = {
+      nonce: 'plain',
+      ciphertext: Buffer.from(JSON.stringify({ text: 'solo a Bravo' })).toString('base64'),
+    };
+    alfa.client.send({
+      type: 'direct_message',
+      toDeviceId: bravo.paired.device.id,
+      envelope: plainEnvelope,
+    });
+    const delivered = await bravo.client.next('direct_message');
+    expect(delivered.message.envelope).toEqual(plainEnvelope);
+    expect(delivered.message.fromCallsign).toBe('ALFA-DIRECT');
+    expect(delivered.message.toDeviceId).toBe(bravo.paired.device.id);
+
+    // Il mittente riceve l'eco per tenere allineati i propri dispositivi.
+    const echo = await alfa.client.next('direct_message');
+    expect(echo.message.id).toBe(delivered.message.id);
+
+    alfa.client.send({
+      type: 'direct_history',
+      toDeviceId: bravo.paired.device.id,
+    });
+    const history = await alfa.client.next('direct_history');
+    expect(history.peerId).toBe(bravo.paired.device.id);
+    expect(history.messages.some((entry: any) => entry.id === delivered.message.id)).toBe(true);
+
+    alfa.client.send({ type: 'direct_ptt_start', toDeviceId: bravo.paired.device.id });
+    const alfaAck = await alfa.client.next('direct_ptt_start');
+    expect(alfaAck.fromDeviceId).toBe(alfa.paired.device.id);
+    const incoming = await bravo.client.next('direct_ptt_start');
+    expect(incoming.callsign).toBe('ALFA-DIRECT');
+
+    alfa.client.send({
+      type: 'direct_audio',
+      toDeviceId: bravo.paired.device.id,
+      seq: 1,
+      envelope: plainEnvelope,
+    });
+    const audio = await bravo.client.next('direct_audio');
+    expect(audio.envelope).toEqual(plainEnvelope);
+    expect(audio.from).toBe(alfa.paired.device.id);
+
+    // Charlie non è il peer: non può interrompere la chiamata di Alfa.
+    charlie.client.send({
+      type: 'direct_ptt_start',
+      toDeviceId: bravo.paired.device.id,
+    });
+    const busy = await charlie.client.next('error');
+    expect(busy.code).toBe('busy');
+
+    alfa.client.send({ type: 'direct_ptt_end', toDeviceId: bravo.paired.device.id });
+    const ended = await bravo.client.next('direct_ptt_end');
+    expect(ended.fromDeviceId).toBe(alfa.paired.device.id);
+    const endedLocal = await alfa.client.next('direct_ptt_end');
+    expect(endedLocal.reason).toBe('released');
+
+    // Un dispositivo inesistente viene rifiutato senza chiudere il socket.
+    alfa.client.send({
+      type: 'direct_message',
+      toDeviceId: 'missing-device',
+      envelope: plainEnvelope,
+    });
+    const missing = await alfa.client.next('error');
+    expect(missing.code).toBe('unknown_device');
+  });
+
+  it('gestisce chiamate CAD, assegnazioni, note e broadcast', async () => {
+    const centrale = await connectDevice('CENTRALE-1', 'dispatcher');
+    const alfa = await connectDevice('ALFA-CAD');
+
+    centrale.client.send({
+      type: 'incident_create',
+      title: 'Incidente stradale',
+      category: 'traffic',
+      priority: 'P1',
+      summary: 'Due veicoli, una persona ferita.',
+      lat: 45.4642,
+      lng: 9.19,
+      locationLabel: 'Via Roma 10',
+    });
+    const created = await centrale.client.next('incident_created');
+    expect(created.incident.id).toMatch(/^CAD-\d{3}$/);
+    expect(created.incident.status).toBe('new');
+    expect(created.incident.priority).toBe('P1');
+    const seenByUnit = await alfa.client.next('incident_created');
+    expect(seenByUnit.incident.id).toBe(created.incident.id);
+
+    alfa.client.send({
+      type: 'incident_create',
+      title: 'Tentativo non autorizzato',
+      category: 'other',
+      priority: 'P3',
+    });
+    const forbidden = await alfa.client.next('error');
+    expect(forbidden.code).toBe('forbidden');
+
+    centrale.client.send({
+      type: 'incident_assign',
+      incidentId: created.incident.id,
+      deviceIds: [alfa.paired.device.id],
+    });
+    const assigned = await alfa.client.next('incident_updated');
+    expect(assigned.incident.status).toBe('assigned');
+    expect(assigned.incident.assignedDeviceIds).toContain(alfa.paired.device.id);
+
+    centrale.client.send({
+      type: 'incident_update',
+      incidentId: created.incident.id,
+      status: 'enroute',
+    });
+    const enroute = await alfa.client.next('incident_updated');
+    expect(enroute.incident.status).toBe('enroute');
+
+    centrale.client.send({
+      type: 'incident_note',
+      incidentId: created.incident.id,
+      text: 'Unità ALFA in avvicinamento.',
+    });
+    const noted = await alfa.client.next('incident_updated');
+    expect(noted.incident.notes.at(-1).text).toContain('ALFA');
+    expect(noted.incident.notes.at(-1).authorCallsign).toBe('CENTRALE-1');
+
+    centrale.client.send({
+      type: 'dispatch_broadcast',
+      text: 'Tutte le unità: canale 2 per il traffico.',
+    });
+    const broadcast = await alfa.client.next('dispatch_broadcast');
+    expect(broadcast.fromCallsign).toBe('CENTRALE-1');
+    expect(broadcast.text).toContain('canale 2');
+
+    // Un nuovo dispatcher riceve le chiamate aperte nell'auth.
+    const seconda = await connectDevice('CENTRALE-2', 'dispatcher');
+    expect(
+      seconda.auth.incidents.some(
+        (incident: any) => incident.id === created.incident.id,
+      ),
+    ).toBe(true);
+
+    centrale.client.send({
+      type: 'incident_update',
+      incidentId: created.incident.id,
+      status: 'closed',
+    });
+    const closed = await alfa.client.next('incident_updated');
+    expect(closed.incident.status).toBe('closed');
+  });
+
+  it('serve la console operativa e i suoi asset', async () => {
+    const page = await fetch(`${baseUrl}/console`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('cache-control')).toContain('no-store');
+    expect(page.headers.get('x-robots-tag')).toContain('noindex');
+    expect(page.headers.get('content-security-policy')).not.toContain("'unsafe-inline'");
+    const html = await page.text();
+    expect(html).toContain('Centro operativo');
+    expect(html).toContain('id="console"');
+
+    const slash = await fetch(`${baseUrl}/console/`);
+    expect(slash.status).toBe(200);
+
+    const styles = await fetch(`${baseUrl}/console/console.css`);
+    expect(styles.status).toBe(200);
+    expect(styles.headers.get('content-type')).toContain('text/css');
+    expect(styles.headers.get('cache-control')).toContain('no-cache');
+
+    const script = await fetch(`${baseUrl}/console/console.js`);
+    expect(script.status).toBe(200);
+    expect(script.headers.get('content-type')).toContain('javascript');
+    expect(script.headers.get('cache-control')).toContain('no-cache');
+
+    // Il vecchio indirizzo continua a funzionare e mostra la stessa console.
+    const legacy = await fetch(`${baseUrl}/admin`);
+    expect(legacy.status).toBe(200);
+    expect(await legacy.text()).toContain('Centro operativo');
+  });
+
+  it('accetta il token admin solo nell header', async () => {
+    const response = await fetch(
+      `${baseUrl}/api/admin/overview?token=${encodeURIComponent(ADMIN_TOKEN)}`,
+    );
+    expect(response.status).toBe(401);
+  });
+
+  it('rimuove dalla console un dispositivo eliminato', async () => {
+    const unit = await connectDevice('ALFA-DELETE');
+    const ticket = await adminPost('/api/admin/console-ticket', {});
+    const consoleClient = new TestClient({
+      type: 'console_auth',
+      ticket: ticket.ticket,
+    });
+    clients.push(consoleClient);
+    await consoleClient.opened;
+    await consoleClient.next('auth_ok');
+
+    const overview = await adminGet('/api/admin/overview');
+    const operator = overview.operators.find(
+      (candidate: any) => candidate.callsign === 'ALFA-DELETE',
+    );
+    expect(operator).toBeTruthy();
+    await adminDelete(`/api/admin/operators/${operator.id}`);
+
+    const removed = await consoleClient.next('presence_removed');
+    expect(removed.deviceId).toBe(unit.paired.device.id);
+  });
+
+  it('console web: biglietto, CAD, chat e PTT diretti con le unità', async () => {
+    const unit = await connectDevice('ALFA-WEB');
+    const ticket = await adminPost('/api/admin/console-ticket', {});
+    expect(ticket.deviceId).toBe('console-station');
+    expect(ticket.ticket.length).toBeGreaterThan(20);
+
+    const consoleClient = new TestClient({
+      type: 'console_auth',
+      ticket: ticket.ticket,
+    });
+    clients.push(consoleClient);
+    await consoleClient.opened;
+    const auth = await consoleClient.next('auth_ok');
+    expect(auth.device.id).toBe('console-station');
+    expect(auth.device.callsign).toBe('CENTRALE');
+    expect(auth.device.role).toBe('dispatcher');
+
+    consoleClient.send({
+      type: 'incident_create',
+      title: 'Perdita di gas',
+      category: 'fire',
+      priority: 'P1',
+      summary: 'Odore forte dal piano terra.',
+      locationLabel: 'Via Verdi 4',
+    });
+    const created = await unit.client.next('incident_created');
+    expect(created.incident.createdByCallsign).toBe('CENTRALE');
+    expect(created.incident.priority).toBe('P1');
+
+    consoleClient.send({
+      type: 'incident_assign',
+      incidentId: created.incident.id,
+      deviceIds: [unit.paired.device.id],
+    });
+    const assigned = await unit.client.next('incident_updated');
+    expect(assigned.incident.assignedDeviceIds).toContain(unit.paired.device.id);
+
+    const textEnvelope = {
+      nonce: 'plain',
+      ciphertext: Buffer.from(
+        JSON.stringify({ text: 'Unità ALFA, confermate il ricevimento?' }),
+      ).toString('base64'),
+    };
+    consoleClient.send({
+      type: 'direct_message',
+      toDeviceId: unit.paired.device.id,
+      envelope: textEnvelope,
+    });
+    const delivered = await unit.client.next('direct_message');
+    expect(delivered.message.fromCallsign).toBe('CENTRALE');
+    expect(delivered.message.envelope).toEqual(textEnvelope);
+    const echo = await consoleClient.next('direct_message');
+    expect(echo.message.id).toBe(delivered.message.id);
+
+    const reply = {
+      nonce: 'plain',
+      ciphertext: Buffer.from(
+        JSON.stringify({ text: 'Ricevuto, in route.' }),
+      ).toString('base64'),
+    };
+    unit.client.send({
+      type: 'direct_message',
+      toDeviceId: 'console-station',
+      envelope: reply,
+    });
+    const replyAtConsole = await consoleClient.next('direct_message');
+    expect(replyAtConsole.message.fromCallsign).toBe('ALFA-WEB');
+    expect(replyAtConsole.message.envelope).toEqual(reply);
+
+    consoleClient.send({
+      type: 'direct_ptt_start',
+      toDeviceId: unit.paired.device.id,
+    });
+    const consoleAck = await consoleClient.next('direct_ptt_start');
+    expect(consoleAck.callsign).toBe('CENTRALE');
+    const incoming = await unit.client.next('direct_ptt_start');
+    expect(incoming.fromDeviceId).toBe('console-station');
+
+    const pcm = {
+      nonce: 'plain',
+      ciphertext: Buffer.alloc(1280).toString('base64'),
+    };
+    consoleClient.send({
+      type: 'direct_audio',
+      toDeviceId: unit.paired.device.id,
+      seq: 1,
+      envelope: pcm,
+    });
+    const audio = await unit.client.next('direct_audio');
+    expect(audio.envelope).toEqual(pcm);
+    expect(audio.from).toBe('console-station');
+
+    consoleClient.send({
+      type: 'direct_ptt_end',
+      toDeviceId: unit.paired.device.id,
+    });
+    const ended = await unit.client.next('direct_ptt_end');
+    expect(ended.reason).toBe('released');
+
+    consoleClient.send({
+      type: 'dispatch_broadcast',
+      text: 'Tutte le unità, canale due.',
+    });
+    const broadcast = await unit.client.next('dispatch_broadcast');
+    expect(broadcast.fromCallsign).toBe('CENTRALE');
+
+    // La postazione di sistema non si può revocare dalla configurazione.
+    const revoke = await fetch(
+      `${baseUrl}/api/admin/devices/console-station/revoke`,
+      {
+        method: 'POST',
+        headers: { 'x-admin-token': ADMIN_TOKEN },
+      },
+    );
+    expect(revoke.status).toBe(400);
   });
 
   it('inoltra messaggi cifrati e SOS con acknowledge e chiusura', async () => {

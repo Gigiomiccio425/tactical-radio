@@ -1,10 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { safeTokenEqual } from './auth';
+import { safeTokenEqual, signConsoleTicket } from './auth';
 import { RELAY_VERSION, type RelayConfig } from './config';
 import type { RelayHub } from './hub';
-import type { JsonStore } from './store';
+import {
+  CONSOLE_DEVICE_ID,
+  CONSOLE_OPERATOR_ID,
+  type JsonStore,
+} from './store';
 import type { Operator } from './types';
 
 type RuntimeConfig = RelayConfig & { adminToken: string };
@@ -18,7 +22,7 @@ const callsignSchema = z
 
 const operatorSchema = z.object({
   callsign: callsignSchema,
-  role: z.enum(['operator', 'commander']),
+  role: z.enum(['operator', 'commander', 'dispatcher']),
   channels: z.array(z.string().trim().min(1).max(64)).max(24).optional(),
   notes: z.string().trim().max(240).optional(),
 });
@@ -98,9 +102,8 @@ export function createAdminRouter(
   const router = Router();
 
   const adminAuth = (req: Request, res: Response, next: NextFunction): void => {
-    const header = req.header('x-admin-token');
-    const queryToken = typeof req.query.token === 'string' ? req.query.token : null;
-    const provided = header?.trim() || queryToken?.trim() || '';
+    // Solo header: un token nell'URL finirebbe in cronologia e log del proxy.
+    const provided = req.header('x-admin-token')?.trim() ?? '';
     if (!provided || !safeTokenEqual(config.adminToken, provided)) {
       res.status(401).json({ error: 'unauthorized' });
       return;
@@ -166,6 +169,25 @@ export function createAdminRouter(
       channels,
       onlineCount: operators.filter((operator) => operator.online).length,
       activeSos: store.activeSos(),
+      incidents: store.listIncidents().slice(0, 120),
+      members: hub.memberViews(),
+      consoleDeviceId: CONSOLE_DEVICE_ID,
+    });
+  });
+
+  // Biglietto a breve scadenza per aprire il WebSocket della console senza
+  // esporre il token admin nell'URL. La console si autentica come CENTRALE.
+  router.post('/console-ticket', (_req, res) => {
+    const station = store.ensureConsoleStation();
+    const { ticket, expiresAt } = signConsoleTicket(
+      store.metaData.secret,
+      station.id,
+    );
+    res.json({
+      ticket,
+      expiresAt,
+      deviceId: station.id,
+      callsign: station.callsign,
     });
   });
 
@@ -209,6 +231,10 @@ export function createAdminRouter(
       res.status(404).json({ error: 'not_found' });
       return;
     }
+    if (operatorId === CONSOLE_OPERATOR_ID) {
+      res.status(400).json({ error: 'console_station' });
+      return;
+    }
     try {
       const operator = store.updateOperator(operatorId, parsed.data);
       if (!operator) {
@@ -238,12 +264,17 @@ export function createAdminRouter(
       res.status(404).json({ error: 'not_found' });
       return;
     }
+    if (operatorId === CONSOLE_OPERATOR_ID) {
+      res.status(400).json({ error: 'console_station' });
+      return;
+    }
     const devices = store.devicesOfOperator(operatorId);
     if (!store.deleteOperator(operatorId)) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
     for (const device of devices) {
+      hub.announceDeviceRemoved(device.id);
       hub.disconnectDevice(device.id);
     }
     res.json({ ok: true, removedDevices: devices.length });
@@ -258,6 +289,10 @@ export function createAdminRouter(
     const operator = store.findOperator(operatorId);
     if (!operator) {
       res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    if (operatorId === CONSOLE_OPERATOR_ID) {
+      res.status(400).json({ error: 'console_station' });
       return;
     }
     const parsed = devicePairingSchema.safeParse(req.body ?? {});
@@ -306,6 +341,10 @@ export function createAdminRouter(
       res.status(400).json({ error: 'bad_request' });
       return;
     }
+    if (deviceId === CONSOLE_DEVICE_ID) {
+      res.status(400).json({ error: 'console_station' });
+      return;
+    }
     const device = store.revokeDevice(deviceId);
     if (!device) {
       res.status(404).json({ error: 'not_found' });
@@ -321,12 +360,17 @@ export function createAdminRouter(
       res.status(400).json({ error: 'bad_request' });
       return;
     }
+    if (deviceId === CONSOLE_DEVICE_ID) {
+      res.status(400).json({ error: 'console_station' });
+      return;
+    }
     const device = store.findDevice(deviceId);
     if (!device) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
     store.deleteDevice(deviceId);
+    hub.announceDeviceRemoved(deviceId);
     hub.disconnectDevice(deviceId);
     res.json({ ok: true });
   });

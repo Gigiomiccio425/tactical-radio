@@ -2,17 +2,21 @@ manifestVersion: 1
 id: tactical-radio-relay
 category: networking
 name: Tactical Radio Relay
-version: "1.3.0"
-tagline: Relay PTT aperto e multi-operatore per la tua squadra
+version: "1.6.0"
+tagline: Centrale dispatch 911 self-hosted per la tua squadra
 description: >-
-  Relay privato per l'app Tactical Radio. Gestisce canali PTT aperti,
-  trasmissioni simultanee, presenza, posizione, messaggi e allarmi SOS.
+  Relay privato per l'app Tactical Radio e console web di dispatch. Gestisce
+  canali PTT, trasmissioni simultanee, presenza, posizione, messaggi e SOS.
+  Da /console la centrale vede la mappa live, apre e assegna chiamate CAD,
+  scrive agli operatori, parla in PTT diretto dal browser e invia broadcast.
   La cifratura AES-256-GCM resta opzionale per i canali riservati: le chiavi
   restano sui telefoni e il relay non le vede.
 releaseNotes: >-
-  Centro di comando: operatori con più dispositivi, QR dedicato per ogni
-  dispositivo, modifica di nominativo/ruolo/canali e cancellazione. Il relay
-  supporta HTTPS diretto con TLS_CERT_FILE/TLS_KEY_FILE.
+  Il relay diventa un vero centro operativo web. /console offre mappa live di
+  unità e chiamate, coda CAD P1-P3 con assegnazione e note, roster con stato e
+  batteria, SOS con presa in carico, chat diretta e PTT dal browser verso ogni
+  operatore, broadcast a tutte le unità e configurazione con QR nella stessa
+  pagina. La postazione si presenta nell'app come CENTRALE.
 developer: Tactical Radio
 website: https://github.com/Gigiomiccio425/tactical-radio
 dependencies: []

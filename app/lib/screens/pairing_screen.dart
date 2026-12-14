@@ -74,7 +74,7 @@ class _PairingScreenState extends State<PairingScreen> {
       if (pairing.expiresAt != null &&
           pairing.expiresAt!.isBefore(DateTime.now())) {
         setState(
-          () => _error = 'QR scaduto. Generane uno nuovo dalla console /admin.',
+          () => _error = 'QR scaduto. Generane uno nuovo dalla console /console.',
         );
         return;
       }
@@ -200,7 +200,7 @@ class _PairingScreenState extends State<PairingScreen> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Console relay → /admin → Nuovo pairing',
+                              'Console relay → /console → CONFIGURAZIONE',
                               style: TacType.body(
                                 size: 11.5,
                                 color: TacColors.dim,
@@ -315,7 +315,7 @@ class _PairingScreenState extends State<PairingScreen> {
             const _Step(
               number: '02',
               title: 'Apri la console',
-              text: 'Visita /admin sul relay con il token amministratore e crea un pairing per il tuo nominativo.',
+              text: 'Visita /console sul relay con il token amministratore e crea un pairing per il tuo nominativo.',
             ),
             const _Step(
               number: '03',

@@ -137,18 +137,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               border: Border.all(
                                 color: controller.isCommander
                                     ? TacColors.amber.withValues(alpha: 0.5)
+                                    : controller.isDispatcher
+                                    ? TacColors.blue.withValues(alpha: 0.5)
                                     : TacColors.line,
                               ),
                             ),
                             child: Text(
-                              controller.isCommander
-                                  ? 'COMANDANTE'
-                                  : 'OPERATORE',
+                              controller.myRoleLabel,
                               style: TacType.mono(
                                 size: 7.5,
                                 weight: FontWeight.w700,
                                 color: controller.isCommander
                                     ? TacColors.amber
+                                    : controller.isDispatcher
+                                    ? TacColors.blue
                                     : TacColors.muted,
                                 letterSpacing: 0.8,
                               ),
@@ -626,7 +628,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       _InfoRow(
                         label: 'APP',
-                        value: 'Tactical Radio 1.3.3 (build 8)',
+                        value: 'Tactical Radio 1.6.0 (build 11)',
                       ),
                       const SizedBox(height: 6),
                       _InfoRow(

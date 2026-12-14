@@ -68,19 +68,19 @@ class MemberAvatar extends StatelessWidget {
                   ),
                 ),
               ),
-              if (member.isCommander)
+              if (member.isDispatch)
                 Positioned(
                   left: -4,
                   top: -6,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                    color: TacColors.amber,
+                    color: member.isCommander ? TacColors.amber : TacColors.blue,
                     child: Text(
-                      'CMD',
+                      member.isCommander ? 'CMD' : 'DSP',
                       style: TacType.mono(
                         size: 6,
                         weight: FontWeight.w700,
-                        color: TacColors.black,
+                        color: Colors.white,
                       ),
                     ),
                   ),

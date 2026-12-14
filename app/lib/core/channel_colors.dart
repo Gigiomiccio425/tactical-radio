@@ -7,14 +7,14 @@ class ChannelPalette {
   const ChannelPalette._();
 
   static const List<Color> colors = <Color>[
-    Color(0xFF7CF2A1), // verde
-    Color(0xFFFFB454), // ambra
-    Color(0xFF65C7FF), // azzurro
-    Color(0xFFFF7AD9), // magenta
-    Color(0xFFB6F36B), // lime
-    Color(0xFFFF9166), // arancio
-    Color(0xFF9D8CFF), // viola
-    Color(0xFF5CE1E6), // ciano
+    Color(0xFF2E8B67), // verde
+    Color(0xFFC97A1A), // ambra
+    Color(0xFF2F86C4), // azzurro
+    Color(0xFFC24A9A), // magenta
+    Color(0xFF6E9A24), // lime
+    Color(0xFFD0592F), // arancio
+    Color(0xFF6E63D8), // viola
+    Color(0xFF1E97A0), // ciano
   ];
 
   static const List<String> names = <String>[

@@ -20,6 +20,7 @@ RUN apt-get update \
     && chown relay:relay /data
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY public ./public
 COPY package.json ./
 COPY docker-entrypoint.sh /usr/local/bin/tactical-entrypoint
 RUN chmod 0755 /usr/local/bin/tactical-entrypoint

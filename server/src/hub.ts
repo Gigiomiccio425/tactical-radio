@@ -1,14 +1,18 @@
 import type { Server } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { verifyDeviceToken } from './auth';
+import { verifyConsoleTicket, verifyDeviceToken } from './auth';
 import { clientMessageSchema } from './protocol';
 import type { PushService } from './push';
-import type { JsonStore } from './store';
+import { CONSOLE_DEVICE_ID, type JsonStore } from './store';
 import type {
   Channel,
   Device,
   Envelope,
+  Incident,
+  IncidentCategory,
+  IncidentPriority,
+  IncidentStatus,
   MemberView,
   SosEvent,
   StoredMessage,
@@ -28,6 +32,13 @@ interface Talker {
   timer: NodeJS.Timeout;
 }
 
+interface DirectTalker {
+  fromDeviceId: string;
+  toDeviceId: string;
+  callsign: string;
+  timer: NodeJS.Timeout;
+}
+
 interface Conn {
   socket: WebSocket;
   device?: Device;
@@ -37,6 +48,10 @@ interface Conn {
     channelId: string;
     timer: NodeJS.Timeout;
     startedAt: number;
+  };
+  directTransmit?: {
+    toDeviceId: string;
+    timer: NodeJS.Timeout;
   };
   authTimer?: NodeJS.Timeout;
   rateWindow: number;
@@ -57,6 +72,9 @@ export class RelayHub {
   // PTT full-duplex: più operatori possono trasmettere sullo stesso canale.
   // La mappa è canale -> dispositivo -> talker.
   private readonly talkers = new Map<string, Map<string, Talker>>();
+  // Chiamate dirette 1:1. Chiave: dispositivo chiamante -> dispositivo
+  // chiamato. Una sola trasmissione diretta per dispositivo alla volta.
+  private readonly directTalkers = new Map<string, DirectTalker>();
   private readonly heartbeat: NodeJS.Timeout;
   private closed = false;
 
@@ -100,6 +118,10 @@ export class RelayHub {
       }
     }
     this.talkers.clear();
+    for (const talker of this.directTalkers.values()) {
+      clearTimeout(talker.timer);
+    }
+    this.directTalkers.clear();
     for (const conn of this.conns.values()) {
       if (conn.authTimer) {
         clearTimeout(conn.authTimer);
@@ -121,6 +143,11 @@ export class RelayHub {
         socket.close(4003, 'revoked');
       }
     }
+  }
+
+  /** Una postazione eliminata non deve restare nella lista delle unità. */
+  announceDeviceRemoved(deviceId: string): void {
+    this.broadcast({ type: 'presence_removed', deviceId });
   }
 
   announceChannel(channel: Channel): void {
@@ -209,7 +236,11 @@ export class RelayHub {
     if (!event || event.status !== 'active') {
       return null;
     }
-    if (event.deviceId !== device.id && device.role !== 'commander') {
+    if (
+      event.deviceId !== device.id &&
+      device.role !== 'commander' &&
+      device.role !== 'dispatcher'
+    ) {
       throw new Error('forbidden');
     }
     return this.finishSos(sosId, device.callsign);
@@ -314,6 +345,10 @@ export class RelayHub {
       this.handleAuth(conn, message.token);
       return;
     }
+    if (message.type === 'console_auth') {
+      this.handleConsoleAuth(conn, message.ticket);
+      return;
+    }
     if (!conn.device) {
       this.sendError(conn, 'not_authed', 'Autenticazione richiesta');
       conn.socket.close(4003, 'not authenticated');
@@ -341,6 +376,36 @@ export class RelayHub {
         break;
       case 'message':
         this.relayMessage(conn, message.channelId, message.envelope);
+        break;
+      case 'direct_message':
+        this.relayDirectMessage(conn, message.toDeviceId, message.envelope);
+        break;
+      case 'direct_history':
+        this.sendDirectHistory(conn, message.toDeviceId, message.limit ?? 60);
+        break;
+      case 'direct_ptt_start':
+        this.startDirectPtt(conn, message.toDeviceId);
+        break;
+      case 'direct_ptt_end':
+        this.stopDirectPtt(conn, message.toDeviceId);
+        break;
+      case 'direct_audio':
+        this.relayDirectAudio(conn, message.toDeviceId, message.seq, message.envelope);
+        break;
+      case 'incident_create':
+        this.createIncident(conn, message);
+        break;
+      case 'incident_update':
+        this.updateIncident(conn, message);
+        break;
+      case 'incident_assign':
+        this.assignIncident(conn, message);
+        break;
+      case 'incident_note':
+        this.addIncidentNote(conn, message);
+        break;
+      case 'dispatch_broadcast':
+        this.broadcastDispatch(conn, message.text);
         break;
       case 'location':
         this.relayLocation(conn, message);
@@ -378,7 +443,30 @@ export class RelayHub {
       conn.socket.close(4003, 'unauthorized');
       return;
     }
+    this.establishDevice(conn, device);
+  }
 
+  /** La console web entra come postazione dispatcher CENTRALE. */
+  private handleConsoleAuth(conn: Conn, ticket: string): void {
+    if (conn.device) {
+      return;
+    }
+    const payload = verifyConsoleTicket(this.store.metaData.secret, ticket);
+    if (!payload || payload.sub !== CONSOLE_DEVICE_ID) {
+      this.sendError(conn, 'unauthorized', 'Biglietto console non valido o scaduto');
+      conn.socket.close(4003, 'unauthorized');
+      return;
+    }
+    const device = this.store.findDevice(payload.sub);
+    if (!device || device.revoked || device.role !== 'dispatcher') {
+      this.sendError(conn, 'unauthorized', 'Postazione CENTRALE non disponibile');
+      conn.socket.close(4003, 'unauthorized');
+      return;
+    }
+    this.establishDevice(conn, device);
+  }
+
+  private establishDevice(conn: Conn, device: Device): void {
     conn.device = device;
     if (conn.authTimer) {
       clearTimeout(conn.authTimer);
@@ -406,10 +494,16 @@ export class RelayHub {
       },
       channels: this.store.listChannels(),
       members: this.store.listDevices().map((candidate) => this.memberView(candidate)),
+      incidents: this.incidentSnapshot(),
       activeSos: this.store.activeSos(),
       serverTime: new Date().toISOString(),
     });
     this.broadcast({ type: 'presence', member: this.memberView(device) });
+  }
+
+  /** Vista omogenea delle unità per la console web. */
+  memberViews(): MemberView[] {
+    return this.store.listDevices().map((device) => this.memberView(device));
   }
 
   private joinChannel(conn: Conn, channelId: string): void {
@@ -455,7 +549,9 @@ export class RelayHub {
       this.sendError(conn, 'not_member', 'Non sei iscritto a questo canale');
       return;
     }
-    const wantsPriority = requestedPriority && device.role === 'commander';
+    const wantsPriority =
+      requestedPriority &&
+      (device.role === 'commander' || device.role === 'dispatcher');
     // Un dispositivo usa un solo microfono alla volta: se stava trasmettendo
     // su un altro canale, chiude quella trasmissione.
     if (conn.transmit && conn.transmit.channelId !== channelId) {
@@ -614,6 +710,357 @@ export class RelayHub {
     }
   }
 
+  private canDispatch(device: Device): boolean {
+    return device.role === 'commander' || device.role === 'dispatcher';
+  }
+
+  /** All'auth manda prima le chiamate aperte, poi le chiuse più recenti. */
+  private incidentSnapshot(limit = 80): Incident[] {
+    const incidents = this.store.listIncidents();
+    const open = incidents.filter((incident) => incident.status !== 'closed');
+    const closed = incidents.filter((incident) => incident.status === 'closed');
+    return [...open, ...closed].slice(0, limit);
+  }
+
+  private createIncident(
+    conn: Conn,
+    input: {
+      title: string;
+      category: IncidentCategory;
+      priority: IncidentPriority;
+      summary?: string;
+      lat?: number;
+      lng?: number;
+      locationLabel?: string;
+    },
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!this.canDispatch(device)) {
+      this.sendError(conn, 'forbidden', 'Solo la centrale può aprire una chiamata');
+      return;
+    }
+    if ((input.lat === undefined) !== (input.lng === undefined)) {
+      this.sendError(conn, 'bad_message', 'Coordinate incomplete');
+      return;
+    }
+    const incident = this.store.createIncident(input, device);
+    this.broadcast({ type: 'incident_created', incident });
+  }
+
+  private updateIncident(
+    conn: Conn,
+    input: {
+      incidentId: string;
+      title?: string;
+      priority?: IncidentPriority;
+      status?: IncidentStatus;
+      summary?: string;
+      lat?: number;
+      lng?: number;
+      locationLabel?: string;
+    },
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!this.canDispatch(device)) {
+      this.sendError(conn, 'forbidden', 'Solo la centrale può aggiornare una chiamata');
+      return;
+    }
+    if ((input.lat === undefined) !== (input.lng === undefined)) {
+      this.sendError(conn, 'bad_message', 'Coordinate incomplete');
+      return;
+    }
+    const incident = this.store.updateIncident(input.incidentId, {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.summary !== undefined ? { summary: input.summary } : {}),
+      ...(input.lat !== undefined && input.lng !== undefined
+        ? { lat: input.lat, lng: input.lng }
+        : {}),
+      ...(input.locationLabel !== undefined
+        ? { locationLabel: input.locationLabel }
+        : {}),
+    });
+    if (!incident) {
+      this.sendError(conn, 'incident_not_found', 'Chiamata inesistente');
+      return;
+    }
+    this.broadcast({ type: 'incident_updated', incident });
+  }
+
+  private assignIncident(
+    conn: Conn,
+    input: { incidentId: string; deviceIds: string[] },
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!this.canDispatch(device)) {
+      this.sendError(conn, 'forbidden', 'Solo la centrale può assegnare le unità');
+      return;
+    }
+    for (const deviceId of input.deviceIds) {
+      const target = this.store.findDevice(deviceId);
+      if (!target || target.revoked) {
+        this.sendError(conn, 'unknown_device', 'Unità non trovata');
+        return;
+      }
+    }
+    const incident = this.store.assignIncident(input.incidentId, input.deviceIds);
+    if (!incident) {
+      this.sendError(conn, 'incident_not_found', 'Chiamata inesistente');
+      return;
+    }
+    this.broadcast({ type: 'incident_updated', incident });
+  }
+
+  private addIncidentNote(
+    conn: Conn,
+    input: { incidentId: string; text: string },
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!this.canDispatch(device)) {
+      this.sendError(conn, 'forbidden', 'Solo la centrale può aggiornare la cronologia');
+      return;
+    }
+    const incident = this.store.addIncidentNote(input.incidentId, device, input.text);
+    if (!incident) {
+      this.sendError(conn, 'incident_not_found', 'Chiamata inesistente');
+      return;
+    }
+    this.broadcast({ type: 'incident_updated', incident });
+  }
+
+  private broadcastDispatch(conn: Conn, text: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    if (!this.canDispatch(device)) {
+      this.sendError(conn, 'forbidden', 'Solo la centrale può trasmettere a tutte le unità');
+      return;
+    }
+    this.broadcast({
+      type: 'dispatch_broadcast',
+      text: text.trim().slice(0, 240),
+      fromDeviceId: device.id,
+      fromCallsign: device.callsign,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private directTarget(conn: Conn, targetId: string): Device | null {
+    const device = conn.device;
+    if (!device) {
+      return null;
+    }
+    if (targetId === device.id) {
+      this.sendError(conn, 'unknown_device', 'Non puoi chiamare te stesso');
+      return null;
+    }
+    const target = this.store.findDevice(targetId);
+    if (!target || target.revoked) {
+      this.sendError(conn, 'unknown_device', 'Operatore non trovato');
+      return null;
+    }
+    return target;
+  }
+
+  private relayDirectMessage(conn: Conn, toDeviceId: string, envelope: Envelope): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const target = this.directTarget(conn, toDeviceId);
+    if (!target) {
+      return;
+    }
+    if (Buffer.byteLength(envelope.ciphertext, 'base64') > 12000) {
+      this.sendError(conn, 'bad_message', 'Messaggio diretto troppo grande');
+      return;
+    }
+    const stored = this.store.addDirectMessage({
+      fromDeviceId: device.id,
+      toDeviceId: target.id,
+      fromCallsign: device.callsign,
+      envelope,
+    });
+    const event = { type: 'direct_message', message: stored };
+    // Il mittente riceve l'eco: tutti i suoi dispositivi restano allineati.
+    this.sendToDevice(target.id, event);
+    this.sendToDevice(device.id, event);
+  }
+
+  private sendDirectHistory(conn: Conn, peerId: string, limit: number): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const peer = this.directTarget(conn, peerId);
+    if (!peer) {
+      return;
+    }
+    this.send(conn, {
+      type: 'direct_history',
+      peerId: peer.id,
+      messages: this.store.directMessagesFor(device.id, peer.id, limit),
+    });
+  }
+
+  private startDirectPtt(conn: Conn, toDeviceId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const target = this.directTarget(conn, toDeviceId);
+    if (!target) {
+      return;
+    }
+    if (!this.isOnline(target.id)) {
+      this.sendError(conn, 'offline', 'Operatore non in linea');
+      return;
+    }
+    const from = device.id;
+    const to = target.id;
+    if (conn.directTransmit && conn.directTransmit.toDeviceId !== to) {
+      this.endDirectTalker(from, conn.directTransmit.toDeviceId, 'released');
+    }
+    if (this.directTalkers.has(directKey(from, to))) {
+      return;
+    }
+    // Chiamata 1:1: il peer può partecipare a una sola conversazione alla
+    // volta, in entrambe le direzioni.
+    const peerBusy = [...this.directTalkers.values()].some(
+      (talker) => talker.toDeviceId === to || talker.fromDeviceId === to,
+    );
+    if (peerBusy) {
+      this.sendError(conn, 'busy', 'Operatore già in trasmissione');
+      return;
+    }
+    const timer = this.directWatchdog(from, to);
+    this.directTalkers.set(directKey(from, to), {
+      fromDeviceId: from,
+      toDeviceId: to,
+      callsign: device.callsign,
+      timer,
+    });
+    conn.directTransmit = { toDeviceId: to, timer };
+    const payload = {
+      type: 'direct_ptt_start',
+      fromDeviceId: from,
+      toDeviceId: to,
+      callsign: device.callsign,
+      since: new Date().toISOString(),
+    };
+    this.sendToDevice(to, payload);
+    // Ack solo alla connessione che ha aperto il microfono: gli altri
+    // dispositivi dello stesso operatore non devono catturare audio.
+    this.send(conn, payload);
+  }
+
+  private stopDirectPtt(conn: Conn, toDeviceId: string): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    this.endDirectTalker(device.id, toDeviceId, 'released');
+  }
+
+  private endDirectTalker(fromDeviceId: string, toDeviceId: string, reason: string): void {
+    const key = directKey(fromDeviceId, toDeviceId);
+    const talker = this.directTalkers.get(key);
+    if (!talker) {
+      return;
+    }
+    this.directTalkers.delete(key);
+    clearTimeout(talker.timer);
+    for (const conn of this.conns.values()) {
+      if (
+        conn.device?.id === fromDeviceId &&
+        conn.directTransmit?.toDeviceId === toDeviceId
+      ) {
+        clearTimeout(conn.directTransmit.timer);
+        conn.directTransmit = undefined;
+      }
+    }
+    const payload = {
+      type: 'direct_ptt_end',
+      fromDeviceId,
+      toDeviceId,
+      callsign: talker.callsign,
+      reason,
+    };
+    this.sendToDevice(fromDeviceId, payload);
+    this.sendToDevice(toDeviceId, payload);
+  }
+
+  private directWatchdog(fromDeviceId: string, toDeviceId: string): NodeJS.Timeout {
+    const timer = setTimeout(() => {
+      this.endDirectTalker(fromDeviceId, toDeviceId, 'timeout');
+    }, TALK_TIMEOUT_MS);
+    timer.unref();
+    return timer;
+  }
+
+  private relayDirectAudio(
+    conn: Conn,
+    toDeviceId: string,
+    seq: number,
+    envelope: Envelope,
+  ): void {
+    const device = conn.device;
+    if (!device) {
+      return;
+    }
+    const target = this.directTarget(conn, toDeviceId);
+    if (!target) {
+      return;
+    }
+    const talker = this.directTalkers.get(directKey(device.id, target.id));
+    if (!talker || conn.directTransmit?.toDeviceId !== target.id) {
+      this.sendError(conn, 'not_transmitting', 'Non stai trasmettendo in diretta');
+      return;
+    }
+    if (Buffer.byteLength(envelope.ciphertext, 'base64') > 8192) {
+      this.sendError(conn, 'bad_message', 'Frame audio troppo grande');
+      return;
+    }
+    clearTimeout(talker.timer);
+    talker.timer = this.directWatchdog(device.id, target.id);
+    conn.directTransmit.timer = talker.timer;
+    this.sendToDevice(target.id, {
+      type: 'direct_audio',
+      from: device.id,
+      callsign: device.callsign,
+      toDeviceId: target.id,
+      seq,
+      envelope,
+      sentAt: new Date().toISOString(),
+    });
+  }
+
+  private sendToDevice(deviceId: string, payload: unknown): void {
+    const data = JSON.stringify(payload);
+    for (const conn of this.conns.values()) {
+      if (
+        conn.device?.id === deviceId &&
+        conn.socket.readyState === WebSocket.OPEN
+      ) {
+        conn.socket.send(data);
+      }
+    }
+  }
+
   private relayLocation(
     conn: Conn,
     message: {
@@ -726,6 +1173,17 @@ export class RelayHub {
     if (conn.transmit && conn.device) {
       this.endTalker(conn.transmit.channelId, conn.device.id, 'offline');
     }
+    if (conn.directTransmit && conn.device) {
+      this.endDirectTalker(conn.device.id, conn.directTransmit.toDeviceId, 'offline');
+    }
+    const closedDeviceId = conn.device?.id;
+    if (closedDeviceId) {
+      for (const talker of [...this.directTalkers.values()]) {
+        if (talker.toDeviceId === closedDeviceId) {
+          this.endDirectTalker(talker.fromDeviceId, talker.toDeviceId, 'offline');
+        }
+      }
+    }
     this.conns.delete(conn.socket);
     const device = conn.device;
     if (!device) {
@@ -737,6 +1195,10 @@ export class RelayHub {
       if (sockets.size === 0) {
         this.online.delete(device.id);
       }
+    }
+    if (!this.store.findDevice(device.id)) {
+      this.broadcast({ type: 'presence_removed', deviceId: device.id });
+      return;
     }
     this.store.touchDevice(device.id);
     this.broadcast({ type: 'presence', member: this.memberView(device) });
@@ -804,6 +1266,10 @@ export class RelayHub {
       }
     }
   }
+}
+
+function directKey(fromDeviceId: string, toDeviceId: string): string {
+  return `${fromDeviceId}|${toDeviceId}`;
 }
 
 export type { Channel, StoredMessage };

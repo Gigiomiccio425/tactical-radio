@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const channelId = z.string().min(1).max(64);
+const deviceId = z.string().min(1).max(64);
 const envelopeSchema = z.object({
   // `nonce = 'plain'` identificA un canale aperto (nessuna cifratura): il
   // relay inoltra comunque solo un payload opaco. I canali con chiave usano un
@@ -8,6 +9,14 @@ const envelopeSchema = z.object({
   nonce: z.string().min(1).max(128),
   ciphertext: z.string().min(1).max(16000),
 });
+
+const incidentId = z.string().trim().min(3).max(32);
+const incidentCategory = z.enum(['medical', 'fire', 'security', 'traffic', 'other']);
+const incidentPriority = z.enum(['P1', 'P2', 'P3']);
+const incidentStatus = z.enum(['new', 'assigned', 'enroute', 'onscene', 'closed']);
+const incidentTitle = z.string().trim().min(2).max(120);
+const incidentSummary = z.string().trim().max(1000);
+const locationLabel = z.string().trim().max(120);
 
 const lat = z.number().min(-90).max(90);
 const lng = z.number().min(-180).max(180);
@@ -19,6 +28,10 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('auth'),
     token: z.string().min(20).max(4096),
+  }),
+  z.object({
+    type: z.literal('console_auth'),
+    ticket: z.string().min(20).max(4096),
   }),
   z.object({
     type: z.literal('ping'),
@@ -51,6 +64,65 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('message'),
     channelId,
     envelope: envelopeSchema,
+  }),
+  z.object({
+    type: z.literal('direct_message'),
+    toDeviceId: deviceId,
+    envelope: envelopeSchema,
+  }),
+  z.object({
+    type: z.literal('direct_history'),
+    toDeviceId: deviceId,
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+  z.object({
+    type: z.literal('direct_ptt_start'),
+    toDeviceId: deviceId,
+  }),
+  z.object({
+    type: z.literal('direct_ptt_end'),
+    toDeviceId: deviceId,
+  }),
+  z.object({
+    type: z.literal('direct_audio'),
+    toDeviceId: deviceId,
+    seq: z.number().int().min(0).max(1_000_000_000),
+    envelope: envelopeSchema,
+  }),
+  z.object({
+    type: z.literal('incident_create'),
+    title: incidentTitle,
+    category: incidentCategory,
+    priority: incidentPriority,
+    summary: incidentSummary.optional(),
+    lat: lat.optional(),
+    lng: lng.optional(),
+    locationLabel: locationLabel.optional(),
+  }),
+  z.object({
+    type: z.literal('incident_update'),
+    incidentId,
+    title: incidentTitle.optional(),
+    priority: incidentPriority.optional(),
+    status: incidentStatus.optional(),
+    summary: incidentSummary.optional(),
+    lat: lat.optional(),
+    lng: lng.optional(),
+    locationLabel: locationLabel.optional(),
+  }),
+  z.object({
+    type: z.literal('incident_assign'),
+    incidentId,
+    deviceIds: z.array(deviceId).max(64),
+  }),
+  z.object({
+    type: z.literal('incident_note'),
+    incidentId,
+    text: z.string().trim().min(1).max(500),
+  }),
+  z.object({
+    type: z.literal('dispatch_broadcast'),
+    text: z.string().trim().min(2).max(240),
   }),
   z.object({
     type: z.literal('location'),

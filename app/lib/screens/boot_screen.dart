@@ -85,7 +85,7 @@ class BootScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'v1.3.3 · SELF-HOSTED',
+                    'v1.6.0 · FIELD',
                     style: TacType.mono(
                       size: 8,
                       color: TacColors.dim,

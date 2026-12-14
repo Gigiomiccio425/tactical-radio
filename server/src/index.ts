@@ -4,7 +4,6 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import { createAdminRouter } from './admin';
-import { ADMIN_HTML } from './admin-page';
 import { createApiRouter } from './api';
 import { configFromEnv, RELAY_VERSION, type RelayConfig } from './config';
 import { RelayHub } from './hub';
@@ -32,6 +31,10 @@ export async function createRelay(
   const envDefaults = configFromEnv();
   const merged: RelayConfig = { ...envDefaults, ...overrides };
   const store = JsonStore.open(merged.dataDir);
+  const publicDir = join(__dirname, '..', 'public');
+  const consoleHtml = readFileSync(join(publicDir, 'console.html'), 'utf8');
+  const consoleCss = readFileSync(join(publicDir, 'console.css'), 'utf8');
+  const consoleJs = readFileSync(join(publicDir, 'console.js'), 'utf8');
   const config: RuntimeConfig = {
     ...merged,
     adminToken: merged.adminToken ?? store.metaData.adminToken,
@@ -56,7 +59,7 @@ export async function createRelay(
     }
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
+      "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; media-src 'self' blob:",
     );
     next();
   });
@@ -96,12 +99,22 @@ export async function createRelay(
   app.use('/api/admin', createAdminRouter(store, config, hub, push.enabled));
   app.use('/api', createApiRouter({ store, config, hub }));
 
-  app.get('/admin', (_req, res) => {
+  app.get(['/console', '/console/', '/admin', '/admin/'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.type('html').send(ADMIN_HTML);
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.type('html').send(consoleHtml);
+  });
+  // no-cache: il browser rivalida gli asset dopo un aggiornamento del relay.
+  app.get('/console/console.css', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('text/css').send(consoleCss);
+  });
+  app.get('/console/console.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('application/javascript').send(consoleJs);
   });
   app.get('/', (_req, res) => {
-    res.redirect('/admin');
+    res.redirect('/console');
   });
 
   app.use((req, res) => {
@@ -172,7 +185,7 @@ async function main(): Promise<void> {
   console.info(
     `[relay] ${relay.config.serverName} v${RELAY_VERSION} in ascolto su :${port} (${scheme})`,
   );
-  console.info(`[relay] console admin: ${scheme}://localhost:${port}/admin`);
+  console.info(`[relay] console operativa: ${scheme}://localhost:${port}/console`);
   if (scheme === 'http') {
     console.warn(
       '[relay] HTTP attivo: l\'app richiede HTTPS. Configura TLS_CERT_FILE/TLS_KEY_FILE o un reverse proxy TLS.',

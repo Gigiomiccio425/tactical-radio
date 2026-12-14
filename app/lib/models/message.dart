@@ -102,3 +102,62 @@ class ChatMessage {
     );
   }
 }
+
+/// Messaggio 1:1 salvato dal relay. Il peer è il dispositivo dell'altro
+/// operatore, non un canale.
+class StoredDirectMessage {
+  const StoredDirectMessage({
+    required this.id,
+    required this.fromDeviceId,
+    required this.toDeviceId,
+    required this.fromCallsign,
+    required this.sentAt,
+    required this.envelope,
+  });
+
+  final String id;
+  final String fromDeviceId;
+  final String toDeviceId;
+  final String fromCallsign;
+  final DateTime sentAt;
+  final EncryptedEnvelope envelope;
+
+  factory StoredDirectMessage.fromJson(Map<String, dynamic> json) {
+    return StoredDirectMessage(
+      id: (json['id'] ?? '').toString(),
+      fromDeviceId: (json['fromDeviceId'] ?? '').toString(),
+      toDeviceId: (json['toDeviceId'] ?? '').toString(),
+      fromCallsign: (json['fromCallsign'] ?? 'SCONOSCIUTO').toString(),
+      sentAt:
+          DateTime.tryParse((json['sentAt'] ?? '').toString()) ??
+          DateTime.now(),
+      envelope: EncryptedEnvelope.fromJson(
+        json['envelope'] as Map<String, dynamic>? ?? const {},
+      ),
+    );
+  }
+
+  String peerFor(String? myId) => fromDeviceId == myId ? toDeviceId : fromDeviceId;
+}
+
+class DirectChatMessage {
+  const DirectChatMessage({
+    required this.id,
+    required this.peerId,
+    required this.fromDeviceId,
+    required this.fromCallsign,
+    required this.sentAt,
+    required this.text,
+    required this.isMine,
+    this.decryptFailed = false,
+  });
+
+  final String id;
+  final String peerId;
+  final String fromDeviceId;
+  final String fromCallsign;
+  final DateTime sentAt;
+  final String text;
+  final bool isMine;
+  final bool decryptFailed;
+}

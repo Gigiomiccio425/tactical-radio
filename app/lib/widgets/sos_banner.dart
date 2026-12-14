@@ -109,7 +109,7 @@ class SosBanner extends StatelessWidget {
                       compact: true,
                       onPressed: controller.silenceSiren,
                     ),
-                  if (mine || controller.isCommander)
+                  if (mine || controller.canDispatch)
                     TacticalButton(
                       label: 'Chiudi',
                       icon: Icons.close_rounded,

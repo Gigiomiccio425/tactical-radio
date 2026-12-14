@@ -48,6 +48,14 @@ class Member {
   final int? battery;
 
   bool get isCommander => role == 'commander';
+  bool get isDispatcher => role == 'dispatcher';
+  bool get isDispatch => isCommander || isDispatcher;
+
+  String get roleLabel {
+    if (isCommander) return 'COMANDANTE';
+    if (isDispatcher) return 'DISPATCHER';
+    return 'OPERATORE';
+  }
 
   factory Member.fromJson(Map<String, dynamic> json) {
     final locationJson = json['location'];

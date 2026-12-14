@@ -128,10 +128,10 @@ void main() {
     expect(find.text('APERTURA CANALE…'), findsOneWidget);
   });
 
-  testWidgets('indica la priorità comandante', (tester) async {
+  testWidgets('indica la priorità della centrale', (tester) async {
     await tester.pumpWidget(_host(_button(priority: true)));
 
-    expect(find.text('PRIORITÀ COMANDANTE'), findsOneWidget);
+    expect(find.text('PRIORITÀ CENTRALE'), findsOneWidget);
     expect(find.text('PUSH TO TALK'), findsNothing);
   });
 

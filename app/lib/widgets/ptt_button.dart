@@ -55,7 +55,7 @@ class PttButton extends StatelessWidget {
       return 'MANI LIBERE · TOCCA PER PARLARE';
     }
     if (priority) {
-      return 'PRIORITÀ COMANDANTE';
+      return 'PRIORITÀ CENTRALE';
     }
     return 'TIENI PREMUTO PER PARLARE';
   }

@@ -97,7 +97,6 @@ class _RadioScreenState extends State<RadioScreen> {
                     context,
                     controller,
                     member,
-                    onMessage: widget.onOpenChat,
                   ),
                 );
               },
@@ -280,7 +279,7 @@ class _OperatorHeader extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                'SQUADRA ${controller.callsign} · ${controller.isCommander ? 'COMANDANTE' : 'OPERATORE'}',
+                'SQUADRA ${controller.callsign} · ${controller.myRoleLabel}',
                 style: TacType.label(size: 10, letterSpacing: 0.8),
               ),
             ),
@@ -579,10 +578,10 @@ class _Console extends StatelessWidget {
                   pressed: controller.pttPressed,
                   busy: controller.isBusy,
                   talker: controller.talkerCallsign,
-                  priority: priority && controller.isCommander,
+                  priority: priority && controller.canDispatch,
                   latched: controller.pttToggleMode || !controller.pttHold,
                   onPressStart: () => controller.beginPtt(
-                    priority: priority && controller.isCommander,
+                    priority: priority && controller.canDispatch,
                   ),
                   onPressEnd: controller.endPtt,
                 ),
@@ -741,7 +740,7 @@ class _OperatorsHeader extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
-        if (controller.isCommander)
+        if (controller.canDispatch)
           FilterChip(
             selected: priority,
             showCheckmark: false,

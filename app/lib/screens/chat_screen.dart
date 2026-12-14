@@ -2,16 +2,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/theme.dart';
 import '../models/message.dart';
 import '../state/radio_controller.dart';
+import '../widgets/channel_selector.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/member_avatar.dart';
+import 'direct_chat_screen.dart';
 import 'sos_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.onOpenMap});
 
-  /// Apre la scheda mappa dalla schermata SOS.
   final VoidCallback? onOpenMap;
 
   @override
@@ -21,6 +24,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _text = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  final FocusNode _focus = FocusNode();
   String? _lastMessageId;
 
   static const _replies = [
@@ -35,6 +39,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _text.dispose();
     _scroll.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -47,10 +52,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (quick == null) {
       _text.clear();
     }
-    final sent = await controller.sendChatMessage(message);
-    if (!sent && mounted) {
-      // The controller exposes the failure through the global notice banner.
-      FocusScope.of(context).unfocus();
+    await controller.sendChatMessage(message);
+    if (mounted) {
+      _focus.requestFocus();
     }
   }
 
@@ -66,10 +70,151 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _scroll.animateTo(
         _scroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: Curves.easeOut,
       );
     });
+  }
+
+  void _openDirectPicker(BuildContext context, RadioController controller) {
+    final peers =
+        controller.members
+            .where((member) => member.deviceId != controller.myId)
+            .toList()
+          ..sort((a, b) => a.callsign.compareTo(b.callsign));
+    final navigator = Navigator.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: TacColors.surface,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: (140 + peers.length * 58).clamp(240, 430).toDouble(),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CHAT DIRETTA',
+                  style: TacType.mono(
+                    size: 8,
+                    weight: FontWeight.w700,
+                    color: TacColors.dim,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text('Scegli operatore', style: TacType.display(size: 22)),
+                const SizedBox(height: 3),
+                Text(
+                  'Solo il dispositivo scelto riceve messaggi e voce.',
+                  style: TacType.body(size: 11, color: TacColors.muted),
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: peers.isEmpty
+                      ? const EmptyState(
+                          icon: Icons.person_off_outlined,
+                          title: 'Nessun operatore',
+                          message:
+                              'Nessun altro operatore è in linea sul relay.',
+                        )
+                      : ListView.separated(
+                          itemCount: peers.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 6),
+                          itemBuilder: (context, index) {
+                            final member = peers[index];
+                            return GestureDetector(
+                              onTap: () {
+                                navigator.pop();
+                                navigator.push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => DirectChatScreen(
+                                      peerId: member.deviceId,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: TacColors.surface2,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: TacColors.line),
+                                ),
+                                child: Row(
+                                  children: [
+                                    MemberAvatar(member: member, size: 36),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            member.callsign,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TacType.display(size: 14),
+                                          ),
+                                          Text(
+                                            member.online
+                                                ? '${member.status.code} · ${member.status.label}'
+                                                : 'OFFLINE',
+                                            style: TacType.mono(
+                                              size: 7,
+                                              color: member.online
+                                                  ? member.status.color
+                                                  : TacColors.dim,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (controller.directUnreadFor(
+                                          member.deviceId,
+                                        ) >
+                                        0)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: TacColors.action,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '${controller.directUnreadFor(member.deviceId)}',
+                                          style: TacType.mono(
+                                            size: 7,
+                                            weight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    const SizedBox(width: 6),
+                                    const Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: TacColors.muted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -79,14 +224,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final messages = controller.activeMessages;
     final hasKey = active != null && controller.hasChannelKey(active.id);
     final canSend = controller.isConnected && active != null;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     _scheduleScroll(messages);
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 6, 8),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
           child: Row(
             children: [
               Expanded(
@@ -94,21 +237,27 @@ class _ChatScreenState extends State<ChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      active?.name ?? 'Nessun canale',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
+                      'CHAT DI CANALE',
+                      style: TacType.mono(
+                        size: 8,
+                        weight: FontWeight.w700,
+                        color: TacColors.dim,
+                        letterSpacing: 1.6,
+                      ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      active == null
-                          ? 'Seleziona un canale dalla Radio'
-                          : '${active.frequency} · ${hasKey ? 'AES-256' : 'APERTO'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
+                    Text('Messaggi', style: TacType.display(size: 26)),
                   ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Chat diretta',
+                onPressed: () => _openDirectPicker(context, controller),
+                icon: Badge(
+                  isLabelVisible: controller.directUnreadTotal > 0,
+                  backgroundColor: TacColors.action,
+                  label: Text('${controller.directUnreadTotal}'),
+                  child: const Icon(Icons.person_add_alt_1_rounded),
                 ),
               ),
               ConnectionBadge(
@@ -116,96 +265,221 @@ class _ChatScreenState extends State<ChatScreen> {
                 authenticated: controller.authenticated,
                 compact: true,
               ),
-              IconButton(
-                tooltip: 'Invia posizione in chat',
-                onPressed: controller.sendLocationNow,
-                icon: const Icon(Icons.my_location_rounded, size: 20),
-                color: scheme.secondary,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                visualDensity: VisualDensity.compact,
-              ),
-              IconButton(
-                tooltip: 'SOS',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
-                  ),
-                ),
-                icon: const Icon(Icons.sos_rounded, size: 20),
-                color: scheme.error,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                visualDensity: VisualDensity.compact,
-              ),
             ],
           ),
         ),
-        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: GestureDetector(
+            onTap: controller.channels.isEmpty
+                ? null
+                : () => showChannelPicker(context, controller),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+              decoration: BoxDecoration(
+                color: TacColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: TacColors.line),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: controller
+                          .channelColor(active?.id)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.forum_rounded,
+                      size: 18,
+                      color: controller.channelColor(active?.id),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          active?.name ?? 'Nessun canale',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TacType.display(size: 15),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          active == null
+                              ? 'Seleziona un canale'
+                              : '${active.frequency} · ${hasKey ? 'cifrato AES' : 'aperto'} · '
+                                    '${controller.activeMembers.length} operatori',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TacType.mono(size: 7, color: TacColors.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    hasKey ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    size: 15,
+                    color: hasKey ? TacColors.primary : TacColors.dim,
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.expand_more_rounded,
+                    size: 18,
+                    color: TacColors.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
         Expanded(
-          child: active == null
-              ? const EmptyState(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  title: 'Nessun canale',
-                  message: 'Scegli un canale dalla schermata Radio per aprire la chat.',
-                )
-              : messages.isEmpty
+          child: messages.isEmpty
               ? EmptyState(
                   icon: Icons.forum_outlined,
-                  title: 'Canale silenzioso',
-                  message:
-                      'Scrivi il primo messaggio su ${active.name} per aprire il traffico.',
+                  title: 'Nessun messaggio',
+                  message: active == null
+                      ? 'Seleziona un canale per iniziare.'
+                      : 'Scrivi il primo messaggio su ${active.name}.',
                 )
               : ListView.builder(
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
+                    final previous = index == 0 ? null : messages[index - 1];
+                    final showSender =
+                        previous == null ||
+                        previous.fromDeviceId != message.fromDeviceId ||
+                        message.sentAt.difference(previous.sentAt).inMinutes >
+                            3;
                     return _MessageBubble(
                       message: message,
-                      encrypted: hasKey,
-                      showCallsign:
-                          index == 0 ||
-                          messages[index - 1].fromDeviceId !=
-                              message.fromDeviceId,
+                      showSender: showSender,
                     );
                   },
                 ),
         ),
-        if (canSend)
-          SizedBox(
-            height: 48,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: _replies.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final reply = _replies[index];
-                return ActionChip(
-                  avatar: Icon(
-                    Icons.bolt_rounded,
-                    size: 16,
-                    color: scheme.secondary,
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _replies.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (context, index) {
+              final reply = _replies[index];
+              return GestureDetector(
+                onTap: canSend ? () => _send(reply) : null,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: TacColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: TacColors.line),
                   ),
-                  label: Text(reply),
-                  onPressed: () => _send(reply),
-                );
-              },
-            ),
+                  child: Text(
+                    reply,
+                    style: TacType.mono(
+                      size: 7,
+                      weight: FontWeight.w500,
+                      color: TacColors.muted,
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
-        _Composer(
-          controller: _text,
-          enabled: canSend,
-          connected: controller.isConnected,
-          onSend: _send,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
+            children: [
+              _RoundIcon(
+                icon: Icons.my_location_rounded,
+                color: TacColors.primary,
+                onTap: controller.sendLocationNow,
+              ),
+              const SizedBox(width: 6),
+              _RoundIcon(
+                icon: Icons.sos_rounded,
+                color: TacColors.red,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SosScreen(onOpenMap: widget.onOpenMap),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: TacColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: TacColors.line),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _focus,
+                          enabled: canSend,
+                          minLines: 1,
+                          maxLines: 3,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                          style: TacType.body(size: 13.5),
+                          decoration: InputDecoration(
+                            hintText: canSend
+                                ? 'Messaggio su ${active.name}…'
+                                : 'Canale non disponibile',
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: canSend ? () => _send() : null,
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          margin: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: canSend
+                                ? TacColors.action
+                                : TacColors.surfaceContainerHighest,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.send_rounded,
+                            size: 17,
+                            color: canSend ? Colors.white : TacColors.dim,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -213,119 +487,120 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({
-    required this.message,
-    required this.showCallsign,
-    required this.encrypted,
-  });
+  const _MessageBubble({required this.message, required this.showSender});
 
   final ChatMessage message;
-  final bool showCallsign;
-  final bool encrypted;
+  final bool showSender;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final mine = message.isMine;
-    final width = MediaQuery.sizeOf(context).width * 0.8;
-    final bubbleColor = mine
-        ? scheme.primaryContainer
-        : scheme.surfaceContainerHigh;
-    final onBubble = mine ? scheme.onPrimaryContainer : scheme.onSurface;
-    final muted = mine
-        ? scheme.onPrimaryContainer.withValues(alpha: 0.7)
-        : scheme.onSurfaceVariant;
-    final radius = Radius.circular(18);
-    final small = Radius.circular(6);
-
+    final isPosition = message.text.startsWith('POSIZIONE ');
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: BoxConstraints(maxWidth: width),
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-        decoration: BoxDecoration(
-          color: bubbleColor,
-          borderRadius: BorderRadius.only(
-            topLeft: radius,
-            topRight: radius,
-            bottomLeft: mine ? radius : small,
-            bottomRight: mine ? small : radius,
-          ),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+        ),
+        margin: EdgeInsets.only(
+          top: showSender ? 10 : 2,
+          left: mine ? 42 : 0,
+          right: mine ? 0 : 42,
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: mine
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
           children: [
-            if (showCallsign)
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      mine ? 'Tu' : message.fromCallsign,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: mine ? onBubble : scheme.secondary,
+            if (showSender)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3, left: 2, right: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!mine) ...[
+                      Text(
+                        message.fromCallsign,
+                        style: TacType.mono(
+                          size: 7,
+                          weight: FontWeight.w700,
+                          color: TacColors.muted,
+                        ),
                       ),
+                      const SizedBox(width: 5),
+                    ],
+                    Text(
+                      formatClock(message.sentAt),
+                      style: TacType.mono(size: 6.5, color: TacColors.dim),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    formatClock(message.sentAt),
-                    style: theme.textTheme.labelSmall?.copyWith(color: muted),
-                  ),
-                ],
-              ),
-            if (showCallsign) const SizedBox(height: 4),
-            if (message.decryptFailed)
-              Row(
-                children: [
-                  Icon(
-                    Icons.lock_outline_rounded,
-                    size: 14,
-                    color: scheme.error,
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      'Messaggio non decifrabile · chiave mancante',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.error,
-                      ),
-                    ),
-                  ),
-                ],
-              )
-            else
-              Text(
-                message.text,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: onBubble,
-                  height: 1.35,
+                  ],
                 ),
               ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Icon(
-                  encrypted
-                      ? Icons.lock_outline_rounded
-                      : Icons.lock_open_rounded,
-                  size: 12,
-                  color: muted,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              decoration: BoxDecoration(
+                color: mine ? TacColors.secondaryContainer : TacColors.surface,
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(mine ? 16 : 4),
+                  topRight: Radius.circular(mine ? 4 : 16),
+                  bottomLeft: const Radius.circular(16),
+                  bottomRight: const Radius.circular(16),
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  encrypted ? 'AES-256' : 'Aperto',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 9,
-                    color: muted,
-                  ),
+                border: Border.all(
+                  color: mine
+                      ? TacColors.action.withValues(alpha: 0.22)
+                      : TacColors.line,
                 ),
-              ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isPosition)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.my_location_rounded,
+                            size: 13,
+                            color: TacColors.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'POSIZIONE CONDIVISA',
+                            style: TacType.mono(
+                              size: 6.5,
+                              weight: FontWeight.w700,
+                              color: TacColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (message.decryptFailed)
+                    Text(
+                      'Messaggio cifrato · chiave mancante',
+                      style: TacType.body(
+                        size: 12,
+                        color: TacColors.red,
+                        weight: FontWeight.w500,
+                      ),
+                    )
+                  else
+                    Text(
+                      message.text,
+                      style: TacType.body(
+                        size: 12.5,
+                        color: mine
+                            ? TacColors.onSecondaryContainer
+                            : TacColors.text,
+                        height: 1.4,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -334,81 +609,30 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-class _Composer extends StatelessWidget {
-  const _Composer({
-    required this.controller,
-    required this.enabled,
-    required this.connected,
-    required this.onSend,
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon({
+    required this.icon,
+    required this.color,
+    required this.onTap,
   });
 
-  final TextEditingController controller;
-  final bool enabled;
-  final bool connected;
-  final VoidCallback onSend;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hint = !connected ? 'Relay non connesso…' : 'Messaggio al canale…';
-    return Material(
-      color: scheme.surfaceContainer,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  enabled: enabled,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) {
-                    if (enabled) {
-                      onSend();
-                    }
-                  },
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    isDense: true,
-                    filled: true,
-                    fillColor: scheme.surfaceContainerHighest,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: scheme.primary),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                onPressed: enabled ? onSend : null,
-                icon: const Icon(Icons.arrow_upward_rounded, size: 21),
-                style: IconButton.styleFrom(
-                  fixedSize: const Size(48, 48),
-                  minimumSize: const Size(48, 48),
-                  padding: EdgeInsets.zero,
-                ),
-              ),
-            ],
-          ),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: TacColors.surface,
+          shape: BoxShape.circle,
+          border: Border.all(color: TacColors.line),
         ),
+        child: Icon(icon, size: 18, color: color),
       ),
     );
   }

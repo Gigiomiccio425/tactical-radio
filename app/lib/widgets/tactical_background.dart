@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
 
+/// Fondo FIELD: carta chiara con curve di livello appena visibili.
 class TacticalBackground extends StatelessWidget {
   const TacticalBackground({super.key});
 
@@ -16,84 +17,65 @@ class TacticalBackground extends StatelessWidget {
         ),
       ),
       child: CustomPaint(
-        painter: _GridPainter(),
+        painter: _FieldPainter(),
         child: SizedBox.expand(),
       ),
     );
   }
 }
 
-class _GridPainter extends CustomPainter {
-  const _GridPainter();
+class _FieldPainter extends CustomPainter {
+  const _FieldPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = TacColors.primary.withValues(alpha: 0.024)
-      ..strokeWidth = 0.6;
-    for (var x = 0.0; x < size.width; x += 40) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-    for (var y = 0.0; y < size.height; y += 40) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    // Griglia maggiore ogni 5 celle: fa sembrare il fondo una mappa di sala
-    // operativa invece di un gradiente generico.
-    final major = Paint()
+    final contour = Paint()
       ..color = TacColors.primary.withValues(alpha: 0.05)
-      ..strokeWidth = 0.8;
-    for (var x = 0.0; x < size.width; x += 200) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), major);
-    }
-    for (var y = 0.0; y < size.height; y += 200) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), major);
-    }
-
-    // Scanline sottili, appena percettibili.
-    final scan = Paint()
-      ..color = Colors.black.withValues(alpha: 0.12)
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
-    for (var y = 0.0; y < size.height; y += 4) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), scan);
+    for (var i = 0; i < 9; i++) {
+      final inset = 18.0 + i * 34;
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(size.width * 0.82, size.height * 0.18),
+          width: size.width * 0.9 + inset,
+          height: size.height * 0.42 + inset,
+        ),
+        contour,
+      );
     }
 
-    final glowPaint = Paint()
+    final hair = Paint()
+      ..color = TacColors.text.withValues(alpha: 0.025)
+      ..strokeWidth = 0.7;
+    for (var x = 0.0; x < size.width; x += 56) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), hair);
+    }
+    for (var y = 0.0; y < size.height; y += 56) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), hair);
+    }
+
+    final warm = Paint()
       ..shader = RadialGradient(
-        colors: [
-          TacColors.primary.withValues(alpha: 0.055),
-          Colors.transparent,
-        ],
+        colors: [TacColors.action.withValues(alpha: 0.045), Colors.transparent],
       ).createShader(
         Rect.fromCircle(
-          center: Offset(size.width * 0.8, size.height * 0.05),
+          center: Offset(size.width * 0.05, size.height * 0.92),
+          radius: size.width * 0.8,
+        ),
+      );
+    canvas.drawRect(Offset.zero & size, warm);
+
+    final green = Paint()
+      ..shader = RadialGradient(
+        colors: [TacColors.primary.withValues(alpha: 0.04), Colors.transparent],
+      ).createShader(
+        Rect.fromCircle(
+          center: Offset(size.width * 0.9, -40),
           radius: size.width * 0.7,
         ),
       );
-    canvas.drawRect(Offset.zero & size, glowPaint);
-
-    final bottomGlow = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          TacColors.amber.withValues(alpha: 0.025),
-          Colors.transparent,
-        ],
-      ).createShader(
-        Rect.fromCircle(
-          center: Offset(size.width * 0.1, size.height),
-          radius: size.width * 0.55,
-        ),
-      );
-    canvas.drawRect(Offset.zero & size, bottomGlow);
-
-    // Vignettatura: bordi più scuri, centro leggibile.
-    final vignette = Paint()
-      ..shader = const RadialGradient(
-        radius: 0.95,
-        colors: [Colors.transparent, Color(0x99000000)],
-        stops: [0.55, 1],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, vignette);
+    canvas.drawRect(Offset.zero & size, green);
   }
 
   @override

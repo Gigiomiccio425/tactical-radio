@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../models/member.dart';
+import '../screens/direct_chat_screen.dart';
 import '../state/radio_controller.dart';
 import 'member_avatar.dart';
 import 'status_pill.dart';
@@ -12,9 +13,8 @@ import 'tactical_button.dart';
 Future<void> showMemberSheet(
   BuildContext context,
   RadioController controller,
-  Member member, {
-  VoidCallback? onMessage,
-}) {
+  Member member,
+) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -22,7 +22,6 @@ Future<void> showMemberSheet(
     builder: (context) => _MemberSheet(
       controller: controller,
       member: member,
-      onMessage: onMessage,
     ),
   );
 }
@@ -31,12 +30,10 @@ class _MemberSheet extends StatelessWidget {
   const _MemberSheet({
     required this.controller,
     required this.member,
-    this.onMessage,
   });
 
   final RadioController controller;
   final Member member;
-  final VoidCallback? onMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +64,7 @@ class _MemberSheet extends StatelessWidget {
                           StatusPill(status: member.status),
                           const SizedBox(width: 8),
                           Text(
-                            member.isCommander ? 'COMANDANTE' : 'OPERATORE',
+                            member.roleLabel,
                             style: TacType.label(size: 8),
                           ),
                         ],
@@ -140,12 +137,19 @@ class _MemberSheet extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: TacticalButton(
-                    label: 'Messaggio',
+                    label: 'Chat diretta',
                     icon: Icons.chat_bubble_outline_rounded,
                     variant: TacticalButtonVariant.primary,
                     onPressed: () {
-                      Navigator.of(context).pop();
-                      onMessage?.call();
+                      final navigator = Navigator.of(context);
+                      navigator.pop();
+                      navigator.push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DirectChatScreen(
+                            peerId: member.deviceId,
+                          ),
+                        ),
+                      );
                     },
                   ),
                 ),

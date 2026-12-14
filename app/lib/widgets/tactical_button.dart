@@ -26,25 +26,25 @@ class TacticalButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final color = switch (variant) {
-      TacticalButtonVariant.primary => TacColors.black,
+      TacticalButtonVariant.primary => TacColors.onAction,
       TacticalButtonVariant.danger => TacColors.red,
       TacticalButtonVariant.outline => TacColors.text,
     };
     final background = switch (variant) {
-      TacticalButtonVariant.primary => TacColors.primary,
-      TacticalButtonVariant.danger => TacColors.red.withValues(alpha: 0.10),
-      TacticalButtonVariant.outline => Colors.transparent,
+      TacticalButtonVariant.primary => TacColors.action,
+      TacticalButtonVariant.danger => TacColors.errorContainer,
+      TacticalButtonVariant.outline => TacColors.surface,
     };
     final border = switch (variant) {
-      TacticalButtonVariant.primary => TacColors.primary,
-      TacticalButtonVariant.danger => TacColors.red.withValues(alpha: 0.6),
-      TacticalButtonVariant.outline => TacColors.lineHot,
+      TacticalButtonVariant.primary => TacColors.action,
+      TacticalButtonVariant.danger => TacColors.red.withValues(alpha: 0.25),
+      TacticalButtonVariant.outline => TacColors.line,
     };
     final child = GestureDetector(
       onTap: enabled ? onPressed : null,
       behavior: HitTestBehavior.opaque,
       child: Opacity(
-        opacity: enabled ? 1 : 0.4,
+        opacity: enabled ? 1 : 0.45,
         child: Container(
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 12 : 16,
@@ -53,22 +53,23 @@ class TacticalButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: background,
             border: Border.all(color: border),
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
             mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: compact ? 15 : 17, color: color),
+                Icon(icon, size: compact ? 16 : 18, color: color),
                 const SizedBox(width: 8),
               ],
               Text(
                 label.toUpperCase(),
                 style: TacType.mono(
-                  size: compact ? 9.5 : 11,
+                  size: compact ? 9.5 : 10.5,
                   weight: FontWeight.w700,
                   color: color,
-                  letterSpacing: 1.2,
+                  letterSpacing: 0.6,
                 ),
               ),
             ],

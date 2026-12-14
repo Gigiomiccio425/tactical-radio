@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<meta name="robots" content="noindex, nofollow" />
+<title>CENTRALE · Tactical Relay</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="/console/console.css?v=1.6.0" />
+</head>
+<body>
+<noscript><p class="noscript">La console richiede JavaScript.</p></noscript>
+<header class="top">
+  <div class="brand">
+    <div class="mark">TR</div>
+    <div>
+      <strong>TACTICAL RELAY</strong>
+      <small>posto di comando</small>
+    </div>
+  </div>
+  <div class="top-right">
+    <span id="clock" class="clock">--:--</span>
+    <span class="conn"><span id="statusDot" class="dot"></span><span id="connLabel">OFFLINE</span></span>
+    <button id="logout" class="ghost mini" type="button" hidden>ESCI</button>
+  </div>
+</header>
+
+<main>
+  <section id="login" class="login panel">
+    <span class="eyebrow">Accesso relay</span>
+    <h1>Centro operativo</h1>
+    <p>Inserisci il token di amministrazione del relay. Si trova in <code>DATA_DIR/meta.json</code> oppure nella variabile <code>ADMIN_TOKEN</code>.</p>
+    <form id="loginForm">
+      <label for="tokenInput">Token admin</label>
+      <input id="tokenInput" type="password" autocomplete="off" placeholder="••••••••" />
+      <button class="primary" type="submit">ENTRA IN CENTRALE</button>
+    </form>
+    <p id="loginError" class="error"></p>
+    <div class="hint">La console apre una postazione dispatcher chiamata <b>CENTRALE</b>. Le unità la vedono nell'app e possono rispondere in chat e PTT diretto. Il PTT richiede HTTPS e il permesso del microfono.</div>
+  </section>
+
+  <div id="console" hidden>
+    <div class="commandbar">
+      <div class="command-title">
+        <span class="eyebrow">Posto di comando</span>
+        <h1 id="serverTitle">Tactical Relay</h1>
+        <p id="serverMeta" class="muted"></p>
+      </div>
+      <div class="metrics">
+        <div><span id="kpiOpen">0</span><small>chiamate</small></div>
+        <div><span id="kpiUnits">0</span><small>unità online</small></div>
+        <div><span id="kpiField">0</span><small>in campo</small></div>
+        <div><span id="kpiSos">0</span><small>SOS</small></div>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" type="button" data-tab="ops" role="tab">OPERATIVO</button>
+      <button class="tab" type="button" data-tab="contacts" role="tab">CONTATTI <span id="contactBadge" class="tab-badge" hidden>0</span></button>
+      <button class="tab" type="button" data-tab="config" role="tab">CONFIGURAZIONE</button>
+    </nav>
+
+    <section id="tab-ops" class="tab-panel">
+      <div id="sosStrip" class="sos-strip" aria-live="assertive" hidden></div>
+      <div class="ops-grid">
+        <div class="ops-left">
+          <section class="panel map-panel">
+            <div class="panel-head">
+              <div><span class="eyebrow">Live</span><h2>Mappa operativa</h2></div>
+              <div class="map-actions">
+                <button type="button" class="mini" data-map="out" title="Riduci zoom">−</button>
+                <button type="button" class="mini" data-map="fit" title="Inquadra tutto">FIT</button>
+                <button type="button" class="mini" data-map="in" title="Aumenta zoom">+</button>
+              </div>
+            </div>
+            <div class="map-wrap">
+              <canvas id="mapCanvas"></canvas>
+              <div id="mapEmpty" class="map-empty" hidden>IN ATTESA DI POSIZIONI GPS</div>
+              <div class="map-legend">
+                <span><i class="legend-unit"></i>unità</span>
+                <span><i class="legend-p1"></i>P1</span>
+                <span><i class="legend-p2"></i>P2</span>
+                <span><i class="legend-p3"></i>P3</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel queue-panel">
+            <div class="panel-head">
+              <div><span class="eyebrow">CAD</span><h2>Coda chiamate</h2></div>
+              <div class="head-actions">
+                <button id="toggleClosed" class="mini ghost" type="button">ARCHIVIO</button>
+                <button id="newIncidentBtn" class="primary mini" type="button">+ NUOVA CHIAMATA</button>
+              </div>
+            </div>
+            <div id="queue" class="queue"></div>
+            <div id="queueEmpty" class="empty" hidden>Nessuna chiamata aperta. La centrale è in ascolto.</div>
+          </section>
+        </div>
+
+        <aside class="ops-right">
+          <section id="detailPanel" class="panel detail-panel">
+            <div class="detail-placeholder">
+              <span class="eyebrow">Nessuna selezione</span>
+              <p>Apri una chiamata dalla coda o tocca un'unità sulla mappa.</p>
+            </div>
+          </section>
+
+          <section class="panel units-panel">
+            <div class="panel-head">
+              <div><span class="eyebrow">Roster</span><h2>Unità</h2></div>
+              <span id="unitsCount" class="count">0</span>
+            </div>
+            <div id="unitList" class="unit-list"></div>
+            <div id="unitEmpty" class="empty" hidden>Nessuna unità registrata.</div>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <section id="tab-contacts" class="tab-panel" hidden>
+      <div class="contacts-grid">
+        <aside class="panel contacts-list-panel">
+          <div class="panel-head">
+            <div><span class="eyebrow">Rubrica</span><h2>Operatori</h2></div>
+            <span id="contactsCount" class="count">0</span>
+          </div>
+          <button id="broadcastContact" class="contact-row broadcast" type="button" data-contact="broadcast">
+            <span class="contact-avatar">ALL</span>
+            <span class="contact-info">
+              <b>TUTTE LE UNITÀ</b>
+              <small>Broadcast alla rete</small>
+            </span>
+            <span id="broadcastBadge" class="unread" hidden>0</span>
+          </button>
+          <div id="contactList" class="contact-list"></div>
+          <div id="contactEmpty" class="empty" hidden>Nessuna unità registrata.</div>
+        </aside>
+
+        <section class="panel thread-panel">
+          <div id="threadHead" class="thread-head">
+            <span class="eyebrow">Contatti</span>
+            <h2>Seleziona un'unità</h2>
+          </div>
+          <div id="threadMessages" class="thread-messages"></div>
+          <div id="threadEmpty" class="thread-empty">Apri una conversazione dalla rubrica. I messaggi e il PTT diretti passano dal relay; la postazione CENTRALE li vede in chiaro.</div>
+          <div id="composer" class="composer" hidden>
+            <div id="quickReplies" class="quick"></div>
+            <div class="composer-row">
+              <input id="messageInput" type="text" maxlength="500" placeholder="Scrivi all'unità…" autocomplete="off" />
+              <button id="sendMessage" class="primary" type="button">INVIA</button>
+            </div>
+            <div id="pttRow" class="ptt-row">
+              <button id="pttButton" class="ptt-button" type="button">TIENI PREMUTO PER PARLARE</button>
+              <span id="pttHint" class="ptt-hint">PTT diretto · audio in chiaro</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="tab-config" class="tab-panel" hidden>
+      <div class="config-grid">
+        <section class="panel">
+          <h2>Nuovo operatore</h2>
+          <p class="muted">Crea il nominativo e genera subito il QR per il primo dispositivo.</p>
+          <form id="operatorForm">
+            <div class="row">
+              <div>
+                <label for="operatorCallsign">Nominativo</label>
+                <input id="operatorCallsign" maxlength="24" placeholder="es. ALFA-1" required />
+              </div>
+              <div>
+                <label for="operatorRole">Ruolo</label>
+                <select id="operatorRole">
+                  <option value="operator">Operatore</option>
+                  <option value="commander">Comandante</option>
+                  <option value="dispatcher">Dispatcher (centrale)</option>
+                </select>
+              </div>
+            </div>
+            <button class="primary" type="submit">CREA OPERATORE</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <h2>Canali</h2>
+          <ul id="configChannels" class="channels"></ul>
+          <form id="channelForm">
+            <div class="row">
+              <div>
+                <label for="channelName">Nome</label>
+                <input id="channelName" maxlength="24" placeholder="es. BRAVO" required />
+              </div>
+              <div>
+                <label for="channelFreq">Frequenza</label>
+                <input id="channelFreq" maxlength="24" placeholder="es. 446.056" required />
+              </div>
+            </div>
+            <button type="submit">AGGIUNGI CANALE</button>
+          </form>
+        </section>
+
+        <section class="panel wide">
+          <h2>Operatori e dispositivi</h2>
+          <p class="muted">La postazione CENTRALE è di sistema e non si può eliminare.</p>
+          <div id="configOperators" class="ops"></div>
+          <div id="configOperatorsEmpty" class="empty" hidden>Nessun operatore.</div>
+        </section>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div id="createModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Nuova chiamata</span><h2>Apri una chiamata CAD</h2></div>
+      <button class="ghost mini" type="button" data-close="createModal">CHIUDI</button>
+    </div>
+    <form id="incidentForm">
+      <label for="incidentTitle">Titolo</label>
+      <input id="incidentTitle" maxlength="120" placeholder="Incidente stradale" required />
+      <div class="row">
+        <div>
+          <label for="incidentCategory">Tipo</label>
+          <select id="incidentCategory">
+            <option value="medical">Medico</option>
+            <option value="fire">Incendio</option>
+            <option value="security">Sicurezza</option>
+            <option value="traffic">Traffico</option>
+            <option value="other" selected>Altro</option>
+          </select>
+        </div>
+        <div>
+          <label for="incidentPriority">Priorità</label>
+          <select id="incidentPriority">
+            <option value="P1">P1 · critica</option>
+            <option value="P2" selected>P2 · urgente</option>
+            <option value="P3">P3 · ordinaria</option>
+          </select>
+        </div>
+      </div>
+      <label for="incidentLocation">Luogo / indirizzo</label>
+      <input id="incidentLocation" maxlength="120" placeholder="Via Roma 10, Milano" />
+      <div class="row">
+        <div>
+          <label for="incidentLat">Latitudine (opzionale)</label>
+          <input id="incidentLat" inputmode="decimal" placeholder="45.4642" />
+        </div>
+        <div>
+          <label for="incidentLng">Longitudine (opzionale)</label>
+          <input id="incidentLng" inputmode="decimal" placeholder="9.1900" />
+        </div>
+      </div>
+      <button id="useGeo" class="ghost" type="button">USA LA MIA POSIZIONE</button>
+      <label for="incidentSummary">Note iniziali</label>
+      <textarea id="incidentSummary" maxlength="1000" placeholder="Persone coinvolte, accessi, rischi…"></textarea>
+      <p id="incidentError" class="error"></p>
+      <div class="modal-actions">
+        <button class="ghost" type="button" data-close="createModal">ANNULLA</button>
+        <button class="primary" type="submit">APRI CHIAMATA</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="pairModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Nuovo dispositivo</span><h2 id="pairTitle">Aggiungi dispositivo</h2></div>
+      <button class="ghost mini" type="button" data-close="pairModal">CHIUDI</button>
+    </div>
+    <p class="muted">Il QR è monouso e scade automaticamente. Ogni dispositivo dello stesso operatore riceve il proprio QR.</p>
+    <label for="pairDeviceName">Nome dispositivo</label>
+    <input id="pairDeviceName" maxlength="80" placeholder="iPhone ALFA" />
+    <button id="pairGenerate" class="primary" type="button">GENERA QR</button>
+    <p id="pairError" class="error"></p>
+    <div id="pairResult" class="pair-result" hidden>
+      <img id="pairQr" alt="QR di pairing" />
+      <div>
+        <span class="eyebrow">Codice monouso</span>
+        <div id="pairCode" class="pair-code">--------</div>
+        <p id="pairExpiry" class="muted"></p>
+        <button id="copyPayload" class="ghost" type="button">COPIA PAYLOAD</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="operatorModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Gestione operatore</span><h2 id="editTitle">Modifica operatore</h2></div>
+      <button class="ghost mini" type="button" data-close="operatorModal">CHIUDI</button>
+    </div>
+    <form id="editForm">
+      <div class="row">
+        <div>
+          <label for="editCallsign">Nominativo</label>
+          <input id="editCallsign" maxlength="24" required />
+        </div>
+        <div>
+          <label for="editRole">Ruolo</label>
+          <select id="editRole">
+            <option value="operator">Operatore</option>
+            <option value="commander">Comandante</option>
+            <option value="dispatcher">Dispatcher (centrale)</option>
+          </select>
+        </div>
+      </div>
+      <label for="editNotes">Note operative</label>
+      <textarea id="editNotes" maxlength="240" placeholder="Squadra, turno, mezzo…"></textarea>
+      <label>Canali</label>
+      <div id="editChannels" class="channels-pick"></div>
+      <p id="editError" class="error"></p>
+      <div class="modal-actions">
+        <button class="ghost" type="button" data-close="operatorModal">ANNULLA</button>
+        <button class="primary" type="submit">SALVA MODIFICHE</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="incomingCall" class="incoming-call" role="status" aria-live="assertive" hidden></div>
+
+<script src="/console/console.js?v=1.6.0"></script>
+</body>
+</html>

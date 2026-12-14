@@ -38,6 +38,8 @@ class DeviceProfile {
   final List<String> channels;
 
   bool get isCommander => role == 'commander';
+  bool get isDispatcher => role == 'dispatcher';
+  bool get isDispatch => isCommander || isDispatcher;
 
   factory DeviceProfile.fromJson(Map<String, dynamic> json) {
     return DeviceProfile(

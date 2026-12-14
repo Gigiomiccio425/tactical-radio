@@ -54,7 +54,7 @@ class _TacticalRadioAppState extends State<TacticalRadioApp>
       child: MaterialApp(
         title: 'Tactical Radio',
         debugShowCheckedModeBanner: false,
-        theme: TacTheme.dark(),
+        theme: TacTheme.field(),
         home: const _RootGate(),
       ),
     );

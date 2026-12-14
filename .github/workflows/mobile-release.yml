@@ -217,5 +217,5 @@ jobs:
             3. Consenti l'installazione da origini sconosciute per il browser o il file manager.
             4. Apri l'APK e installa.
 
-            Al primo avvio l'app chiede il QR di accoppiamento, che si genera dalla console admin del
-            relay: `/admin`, con il token stampato nei log del relay al primo avvio.
+            Al primo avvio l'app chiede il QR di accoppiamento, che si genera dalla console web del
+            relay: `/console`, scheda CONFIGURAZIONE, con il token stampato nei log al primo avvio.
