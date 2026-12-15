@@ -211,7 +211,7 @@ class ToolsScreen extends StatelessWidget {
         const SizedBox(height: 18),
         Center(
           child: Text(
-            'TACTICAL RADIO 1.6.0 · FIELD',
+            'TACTICAL RADIO 1.7.0 · FIELD',
             style: TacType.mono(
               size: 7,
               color: TacColors.dim,

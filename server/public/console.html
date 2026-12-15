@@ -4,24 +4,26 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#0b0f0c" />
 <meta name="robots" content="noindex, nofollow" />
-<title>CENTRALE · Tactical Relay</title>
+<title>Centro operativo · Tactical Relay</title>
 <link rel="icon" href="data:," />
-<link rel="stylesheet" href="/console/console.css?v=1.6.0" />
+<link rel="stylesheet" href="/console/console.css?v=1.7.0" />
 </head>
 <body>
 <noscript><p class="noscript">La console richiede JavaScript.</p></noscript>
+<a class="skip-link" href="#console">Salta al centro operativo</a>
 <header class="top">
   <div class="brand">
-    <div class="mark">TR</div>
+    <div class="mark" aria-hidden="true">TR</div>
     <div>
       <strong>TACTICAL RELAY</strong>
-      <small>posto di comando</small>
+      <small>centro operativo</small>
     </div>
   </div>
   <div class="top-right">
     <span id="clock" class="clock">--:--</span>
-    <span class="conn"><span id="statusDot" class="dot"></span><span id="connLabel">OFFLINE</span></span>
+    <span class="conn"><span id="statusDot" class="dot" aria-hidden="true"></span><span id="connLabel">OFFLINE</span></span>
     <button id="logout" class="ghost mini" type="button" hidden>ESCI</button>
   </div>
 </header>
@@ -36,7 +38,7 @@
       <input id="tokenInput" type="password" autocomplete="off" placeholder="••••••••" />
       <button class="primary" type="submit">ENTRA IN CENTRALE</button>
     </form>
-    <p id="loginError" class="error"></p>
+    <p id="loginError" class="error" role="alert"></p>
     <div class="hint">La console apre una postazione dispatcher chiamata <b>CENTRALE</b>. Le unità la vedono nell'app e possono rispondere in chat e PTT diretto. Il PTT richiede HTTPS e il permesso del microfono.</div>
   </section>
 
@@ -47,7 +49,7 @@
         <h1 id="serverTitle">Tactical Relay</h1>
         <p id="serverMeta" class="muted"></p>
       </div>
-      <div class="metrics">
+      <div class="metrics" aria-label="Indicatori operativi">
         <div><span id="kpiOpen">0</span><small>chiamate</small></div>
         <div><span id="kpiUnits">0</span><small>unità online</small></div>
         <div><span id="kpiField">0</span><small>in campo</small></div>
@@ -55,13 +57,14 @@
       </div>
     </div>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" type="button" data-tab="ops" role="tab">OPERATIVO</button>
-      <button class="tab" type="button" data-tab="contacts" role="tab">CONTATTI <span id="contactBadge" class="tab-badge" hidden>0</span></button>
-      <button class="tab" type="button" data-tab="config" role="tab">CONFIGURAZIONE</button>
+    <nav class="tabs" role="tablist" aria-label="Sezioni del centro operativo">
+      <button class="tab active" type="button" data-tab="ops" role="tab" aria-selected="true">OPERATIVO</button>
+      <button class="tab" type="button" data-tab="contacts" role="tab" aria-selected="false">CONTATTI <span id="contactBadge" class="tab-badge" hidden>0</span></button>
+      <button class="tab" type="button" data-tab="reports" role="tab" aria-selected="false">RAPPORTI</button>
+      <button class="tab" type="button" data-tab="config" role="tab" aria-selected="false">CONFIGURAZIONE</button>
     </nav>
 
-    <section id="tab-ops" class="tab-panel">
+    <section id="tab-ops" class="tab-panel" role="tabpanel">
       <div id="sosStrip" class="sos-strip" aria-live="assertive" hidden></div>
       <div class="ops-grid">
         <div class="ops-left">
@@ -69,19 +72,20 @@
             <div class="panel-head">
               <div><span class="eyebrow">Live</span><h2>Mappa operativa</h2></div>
               <div class="map-actions">
-                <button type="button" class="mini" data-map="out" title="Riduci zoom">−</button>
-                <button type="button" class="mini" data-map="fit" title="Inquadra tutto">FIT</button>
-                <button type="button" class="mini" data-map="in" title="Aumenta zoom">+</button>
+                <button type="button" class="mini" data-map="out" title="Riduci zoom" aria-label="Riduci zoom">−</button>
+                <button type="button" class="mini" data-map="fit" title="Inquadra tutto" aria-label="Inquadra tutto">FIT</button>
+                <button type="button" class="mini" data-map="in" title="Aumenta zoom" aria-label="Aumenta zoom">+</button>
               </div>
             </div>
             <div class="map-wrap">
-              <canvas id="mapCanvas"></canvas>
+              <canvas id="mapCanvas" aria-label="Mappa live di unità, chiamate e zone"></canvas>
               <div id="mapEmpty" class="map-empty" hidden>IN ATTESA DI POSIZIONI GPS</div>
               <div class="map-legend">
                 <span><i class="legend-unit"></i>unità</span>
                 <span><i class="legend-p1"></i>P1</span>
                 <span><i class="legend-p2"></i>P2</span>
                 <span><i class="legend-p3"></i>P3</span>
+                <span><i class="legend-zone"></i>zona</span>
               </div>
             </div>
           </section>
@@ -119,7 +123,7 @@
       </div>
     </section>
 
-    <section id="tab-contacts" class="tab-panel" hidden>
+    <section id="tab-contacts" class="tab-panel" role="tabpanel" hidden>
       <div class="contacts-grid">
         <aside class="panel contacts-list-panel">
           <div class="panel-head">
@@ -148,7 +152,7 @@
           <div id="composer" class="composer" hidden>
             <div id="quickReplies" class="quick"></div>
             <div class="composer-row">
-              <input id="messageInput" type="text" maxlength="500" placeholder="Scrivi all'unità…" autocomplete="off" />
+              <input id="messageInput" type="text" maxlength="500" placeholder="Scrivi all'unità…" autocomplete="off" aria-label="Messaggio diretto" />
               <button id="sendMessage" class="primary" type="button">INVIA</button>
             </div>
             <div id="pttRow" class="ptt-row">
@@ -160,7 +164,37 @@
       </div>
     </section>
 
-    <section id="tab-config" class="tab-panel" hidden>
+    <section id="tab-reports" class="tab-panel" role="tabpanel" hidden>
+      <div class="reports-grid">
+        <section class="panel report-kpis">
+          <div class="panel-head">
+            <div><span class="eyebrow">Rapporti</span><h2>Cruscotto operativo</h2></div>
+            <button id="exportIncidents" class="mini ghost" type="button">ESPORTA CHIAMATE CSV</button>
+          </div>
+          <div id="reportStats" class="report-stats"></div>
+          <div id="reportBreakdown" class="report-breakdown"></div>
+        </section>
+
+        <section class="panel audit-panel">
+          <div class="panel-head">
+            <div><span class="eyebrow">Registro</span><h2>Attività</h2></div>
+            <button id="exportAudit" class="mini ghost" type="button">ESPORTA CSV</button>
+          </div>
+          <div id="auditFilters" class="audit-filters" role="group" aria-label="Filtra attività">
+            <button class="mini selected" type="button" data-audit-filter="all">TUTTI</button>
+            <button class="mini" type="button" data-audit-filter="incident">CHIAMATE</button>
+            <button class="mini" type="button" data-audit-filter="sos">SOS</button>
+            <button class="mini" type="button" data-audit-filter="unit">UNITÀ</button>
+            <button class="mini" type="button" data-audit-filter="zone">ZONE</button>
+            <button class="mini" type="button" data-audit-filter="dispatch">MESSAGGI</button>
+          </div>
+          <div id="auditList" class="audit-list"></div>
+          <div id="auditEmpty" class="empty" hidden>Nessuna attività registrata.</div>
+        </section>
+      </div>
+    </section>
+
+    <section id="tab-config" class="tab-panel" role="tabpanel" hidden>
       <div class="config-grid">
         <section class="panel">
           <h2>Nuovo operatore</h2>
@@ -208,16 +242,55 @@
           <div id="configOperators" class="ops"></div>
           <div id="configOperatorsEmpty" class="empty" hidden>Nessun operatore.</div>
         </section>
+
+        <section class="panel wide">
+          <h2>Zone di allerta</h2>
+          <p class="muted">La centrale avvisa quando un'unità entra in una zona. Puoi crearne una anche dal dettaglio di una chiamata.</p>
+          <ul id="configZones" class="channels"></ul>
+          <div id="configZonesEmpty" class="empty" hidden>Nessuna zona configurata.</div>
+          <form id="zoneForm">
+            <div class="row">
+              <div>
+                <label for="zoneLabel">Nome zona</label>
+                <input id="zoneLabel" maxlength="60" placeholder="es. Piazza Duomo" required />
+              </div>
+              <div>
+                <label for="zoneRadius">Raggio (metri)</label>
+                <input id="zoneRadius" type="number" min="50" max="10000" value="300" required />
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label for="zoneLat">Latitudine</label>
+                <input id="zoneLat" inputmode="decimal" placeholder="45.4642" required />
+              </div>
+              <div>
+                <label for="zoneLng">Longitudine</label>
+                <input id="zoneLng" inputmode="decimal" placeholder="9.1900" required />
+              </div>
+            </div>
+            <button type="submit">AGGIUNGI ZONA</button>
+          </form>
+        </section>
       </div>
     </section>
   </div>
 </main>
 
 <div id="createModal" class="modal" hidden>
-  <div class="modal-card">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="createTitle">
     <div class="modal-head">
-      <div><span class="eyebrow">Nuova chiamata</span><h2>Apri una chiamata CAD</h2></div>
+      <div><span class="eyebrow">Nuova chiamata</span><h2 id="createTitle">Apri una chiamata CAD</h2></div>
       <button class="ghost mini" type="button" data-close="createModal">CHIUDI</button>
+    </div>
+    <span class="eyebrow templates-label">Modelli rapidi</span>
+    <div id="incidentTemplates" class="template-grid" role="group" aria-label="Modelli rapidi">
+      <button class="mini ghost" type="button" data-template="traffic">INCIDENTE STRADALE</button>
+      <button class="mini ghost" type="button" data-template="medical">MALORE</button>
+      <button class="mini ghost" type="button" data-template="fire">INCENDIO</button>
+      <button class="mini ghost" type="button" data-template="security">FURTO / SICUREZZA</button>
+      <button class="mini ghost" type="button" data-template="missing">PERSONA SCOMPARSA</button>
+      <button class="mini ghost" type="button" data-template="flood">ALLAGAMENTO</button>
     </div>
     <form id="incidentForm">
       <label for="incidentTitle">Titolo</label>
@@ -257,7 +330,7 @@
       <button id="useGeo" class="ghost" type="button">USA LA MIA POSIZIONE</button>
       <label for="incidentSummary">Note iniziali</label>
       <textarea id="incidentSummary" maxlength="1000" placeholder="Persone coinvolte, accessi, rischi…"></textarea>
-      <p id="incidentError" class="error"></p>
+      <p id="incidentError" class="error" role="alert"></p>
       <div class="modal-actions">
         <button class="ghost" type="button" data-close="createModal">ANNULLA</button>
         <button class="primary" type="submit">APRI CHIAMATA</button>
@@ -267,7 +340,7 @@
 </div>
 
 <div id="pairModal" class="modal" hidden>
-  <div class="modal-card">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
     <div class="modal-head">
       <div><span class="eyebrow">Nuovo dispositivo</span><h2 id="pairTitle">Aggiungi dispositivo</h2></div>
       <button class="ghost mini" type="button" data-close="pairModal">CHIUDI</button>
@@ -276,7 +349,7 @@
     <label for="pairDeviceName">Nome dispositivo</label>
     <input id="pairDeviceName" maxlength="80" placeholder="iPhone ALFA" />
     <button id="pairGenerate" class="primary" type="button">GENERA QR</button>
-    <p id="pairError" class="error"></p>
+    <p id="pairError" class="error" role="alert"></p>
     <div id="pairResult" class="pair-result" hidden>
       <img id="pairQr" alt="QR di pairing" />
       <div>
@@ -290,7 +363,7 @@
 </div>
 
 <div id="operatorModal" class="modal" hidden>
-  <div class="modal-card">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="editTitle">
     <div class="modal-head">
       <div><span class="eyebrow">Gestione operatore</span><h2 id="editTitle">Modifica operatore</h2></div>
       <button class="ghost mini" type="button" data-close="operatorModal">CHIUDI</button>
@@ -314,7 +387,7 @@
       <textarea id="editNotes" maxlength="240" placeholder="Squadra, turno, mezzo…"></textarea>
       <label>Canali</label>
       <div id="editChannels" class="channels-pick"></div>
-      <p id="editError" class="error"></p>
+      <p id="editError" class="error" role="alert"></p>
       <div class="modal-actions">
         <button class="ghost" type="button" data-close="operatorModal">ANNULLA</button>
         <button class="primary" type="submit">SALVA MODIFICHE</button>
@@ -326,6 +399,6 @@
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="incomingCall" class="incoming-call" role="status" aria-live="assertive" hidden></div>
 
-<script src="/console/console.js?v=1.6.0"></script>
+<script src="/console/console.js?v=1.7.0"></script>
 </body>
 </html>

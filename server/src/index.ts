@@ -35,6 +35,10 @@ export async function createRelay(
   const consoleHtml = readFileSync(join(publicDir, 'console.html'), 'utf8');
   const consoleCss = readFileSync(join(publicDir, 'console.css'), 'utf8');
   const consoleJs = readFileSync(join(publicDir, 'console.js'), 'utf8');
+  const consoleFonts = new Map<string, Buffer>([
+    ['JetBrainsMono-Medium.ttf', readFileSync(join(publicDir, 'fonts', 'JetBrainsMono-Medium.ttf'))],
+    ['JetBrainsMono-Bold.ttf', readFileSync(join(publicDir, 'fonts', 'JetBrainsMono-Bold.ttf'))],
+  ]);
   const config: RuntimeConfig = {
     ...merged,
     adminToken: merged.adminToken ?? store.metaData.adminToken,
@@ -105,6 +109,15 @@ export async function createRelay(
     res.type('html').send(consoleHtml);
   });
   // no-cache: il browser rivalida gli asset dopo un aggiornamento del relay.
+  app.get('/console/fonts/:file', (req, res) => {
+    const font = consoleFonts.get(req.params.file ?? '');
+    if (!font) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('font/ttf').send(font);
+  });
   app.get('/console/console.css', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.type('text/css').send(consoleCss);

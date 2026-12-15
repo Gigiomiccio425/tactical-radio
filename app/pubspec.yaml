@@ -1,7 +1,7 @@
 name: tactical_radio
 description: "Radio tattica PTT con relay Umbrel, canali cifrati, mappa e SOS."
 publish_to: 'none'
-version: 1.6.0+11
+version: 1.7.0+12
 
 environment:
   sdk: ^3.14.2

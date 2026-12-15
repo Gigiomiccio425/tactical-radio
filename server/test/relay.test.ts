@@ -467,6 +467,93 @@ describe('relay tattico', () => {
     expect(closed.incident.status).toBe('closed');
   });
 
+  it('console web: esiti, registro attività e zone di allerta', async () => {
+    const unit = await connectDevice('ALFA-ZONE');
+    const ticket = await adminPost('/api/admin/console-ticket', {});
+    const consoleClient = new TestClient({
+      type: 'console_auth',
+      ticket: ticket.ticket,
+    });
+    clients.push(consoleClient);
+    await consoleClient.opened;
+    await consoleClient.next('auth_ok');
+
+    const zone = await adminPost('/api/admin/zones', {
+      label: 'Piazza Test',
+      lat: 45.4642,
+      lng: 9.19,
+      radiusMeters: 300,
+    });
+    expect(zone.zone.label).toBe('Piazza Test');
+    const zonesEvent = await consoleClient.next('zones');
+    expect(zonesEvent.zones.some((entry: any) => entry.id === zone.zone.id)).toBe(true);
+
+    consoleClient.send({
+      type: 'incident_create',
+      title: 'Perdita di gas in piazza',
+      category: 'fire',
+      priority: 'P1',
+      summary: 'Odore forte vicino ai portici.',
+      locationLabel: 'Piazza Test',
+      lat: 45.4642,
+      lng: 9.19,
+    });
+    const created = await consoleClient.next('incident_created');
+    expect(created.incident.disposition).toBeUndefined();
+    const createdAudit = await consoleClient.next('audit_event');
+    expect(createdAudit.event.category).toBe('incident');
+    expect(createdAudit.event.action).toBe('created');
+
+    consoleClient.send({
+      type: 'incident_assign',
+      incidentId: created.incident.id,
+      deviceIds: [unit.paired.device.id],
+    });
+    const assigned = await consoleClient.next('incident_updated');
+    expect(assigned.incident.firstAssignedAt).toBeTruthy();
+    const assignedAudit = await consoleClient.next('audit_event');
+    expect(assignedAudit.event.action).toBe('assigned');
+
+    consoleClient.send({
+      type: 'incident_update',
+      incidentId: created.incident.id,
+      status: 'onscene',
+    });
+    const onScene = await consoleClient.next('incident_updated');
+    expect(onScene.incident.firstOnSceneAt).toBeTruthy();
+    await consoleClient.next('audit_event');
+
+    consoleClient.send({
+      type: 'incident_update',
+      incidentId: created.incident.id,
+      status: 'closed',
+      disposition: 'resolved',
+    });
+    const closed = await consoleClient.next('incident_updated');
+    expect(closed.incident.status).toBe('closed');
+    expect(closed.incident.disposition).toBe('resolved');
+    expect(closed.incident.closedAt).toBeTruthy();
+    const closedAudit = await consoleClient.next('audit_event');
+    expect(closedAudit.event.action).toBe('status');
+
+    // Un'unità che entra nella zona genera un avviso alla console.
+    unit.client.send({ type: 'location', lat: 45.4642, lng: 9.19, battery: 78 });
+    const alert = await consoleClient.next('zone_alert');
+    expect(alert.zone.id).toBe(zone.zone.id);
+    expect(alert.callsign).toBe('ALFA-ZONE');
+    const zoneAudit = await consoleClient.next('audit_event');
+    expect(zoneAudit.event.category).toBe('zone');
+
+    const overview = await adminGet('/api/admin/overview');
+    expect(overview.zones.some((entry: any) => entry.id === zone.zone.id)).toBe(true);
+    expect(overview.audit.some((event: any) => event.category === 'zone')).toBe(true);
+
+    const removed = await adminDelete(`/api/admin/zones/${zone.zone.id}`);
+    expect(removed.zones.some((entry: any) => entry.id === zone.zone.id)).toBe(false);
+    const zonesAfter = await consoleClient.next('zones');
+    expect(zonesAfter.zones.some((entry: any) => entry.id === zone.zone.id)).toBe(false);
+  });
+
   it('serve la console operativa e i suoi asset', async () => {
     const page = await fetch(`${baseUrl}/console`);
     expect(page.status).toBe(200);

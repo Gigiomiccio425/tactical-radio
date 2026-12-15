@@ -14,6 +14,13 @@ const incidentId = z.string().trim().min(3).max(32);
 const incidentCategory = z.enum(['medical', 'fire', 'security', 'traffic', 'other']);
 const incidentPriority = z.enum(['P1', 'P2', 'P3']);
 const incidentStatus = z.enum(['new', 'assigned', 'enroute', 'onscene', 'closed']);
+const incidentDisposition = z.enum([
+  'resolved',
+  'false_alarm',
+  'transferred',
+  'no_action',
+  'other',
+]);
 const incidentTitle = z.string().trim().min(2).max(120);
 const incidentSummary = z.string().trim().max(1000);
 const locationLabel = z.string().trim().max(120);
@@ -105,6 +112,7 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
     title: incidentTitle.optional(),
     priority: incidentPriority.optional(),
     status: incidentStatus.optional(),
+    disposition: incidentDisposition.nullable().optional(),
     summary: incidentSummary.optional(),
     lat: lat.optional(),
     lng: lng.optional(),

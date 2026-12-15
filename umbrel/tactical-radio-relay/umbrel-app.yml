@@ -2,21 +2,32 @@ manifestVersion: 1
 id: tactical-radio-relay
 category: networking
 name: Tactical Radio Relay
-version: "1.6.0"
+version: "1.7.0"
 tagline: Centrale dispatch 911 self-hosted per la tua squadra
 description: >-
-  Relay privato per l'app Tactical Radio e console web di dispatch. Gestisce
-  canali PTT, trasmissioni simultanee, presenza, posizione, messaggi e SOS.
-  Da /console la centrale vede la mappa live, apre e assegna chiamate CAD,
-  scrive agli operatori, parla in PTT diretto dal browser e invia broadcast.
-  La cifratura AES-256-GCM resta opzionale per i canali riservati: le chiavi
-  restano sui telefoni e il relay non le vede.
+  Relay privato per l'app Tactical Radio e console web di dispatch in stile
+  FIELD scuro. Gestisce canali PTT, trasmissioni simultanee, presenza,
+  posizione, messaggi e SOS. Da /console la centrale vede la mappa live,
+  apre e assegna chiamate CAD con esito di chiusura, riceve il registro
+  attività, vede le unità consigliate per ogni chiamata, crea zone di
+  allerta geografiche, esporta rapporti e statistiche, scrive agli operatori,
+  parla in PTT diretto dal browser e invia broadcast. La cifratura
+  AES-256-GCM resta opzionale per i canali riservati: le chiavi restano sui
+  telefoni e il relay non le vede.
 releaseNotes: >-
-  Il relay diventa un vero centro operativo web. /console offre mappa live di
-  unità e chiamate, coda CAD P1-P3 con assegnazione e note, roster con stato e
-  batteria, SOS con presa in carico, chat diretta e PTT dal browser verso ogni
-  operatore, broadcast a tutte le unità e configurazione con QR nella stessa
-  pagina. La postazione si presenta nell'app come CENTRALE.
+  La console /console diventa un centro operativo in stile FIELD scuro, con la
+  stessa grafica dell'app mobile. Novità: esito di chiusura delle chiamate
+  (risolta, falso allarme, trasferita, nessuna azione, altro), tempi di presa
+  in carico e arrivo sul posto, unità consigliate in base alla posizione GPS,
+  zone di allerta con avviso quando un'unità entra, registro attività
+  filtrabile con esportazione CSV, cruscotto con statistiche operative,
+  rapporti scaricabili per ogni chiamata e modelli rapidi per aprire le
+  chiamate. Restano mappa live, coda CAD P1-P3, roster, SOS, chat diretta,
+  PTT dal browser, broadcast e configurazione con QR. L'immagine 1.7.0 è
+  multi-architettura per Umbrel Home (amd64) e umbrelOS su Raspberry Pi
+  (arm64). Al primo avvio i log stampano il token admin: serve per aprire
+  /console e creare operatori, canali e QR. Il token resta anche in
+  meta.json, nel volume dell'app.
 developer: Tactical Radio
 website: https://github.com/Gigiomiccio425/tactical-radio
 dependencies: []

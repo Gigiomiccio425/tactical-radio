@@ -2,7 +2,7 @@
 
 Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Docker sul tuo Umbrel (o a qualsiasi host Docker) e offre canali, push-to-talk, messaggi cifrati, posizione live, mappa e SOS. Nessun servizio cloud proprietario: il relay è tuo, le chiavi dei canali restano sui telefoni.
 
-> **Stato**: app 1.6.0, relay 1.6.0. Radio da campo in stile FIELD con controlli audio reali (muto, volume, squelch, monitor, scan), mappe online/offline, notifiche locali e centro notifiche, collegamento solo HTTPS/WSS. Il relay è un centro operativo web con mappa live, dispatch CAD, roster, SOS, chat e PTT dal browser, più operatori multi-dispositivo e QR per ogni dispositivo. Verificato con `flutter analyze`, test client e test end-to-end del relay; build native e consegna FCM reale richiedono SDK, firma e un progetto Firebase esterni al repository.
+> **Stato**: app 1.7.0, relay 1.7.0. Radio da campo in stile FIELD scuro con controlli audio reali (muto, volume, squelch, monitor, scan), mappe online/offline, notifiche locali e centro notifiche, collegamento solo HTTPS/WSS. Il relay è un centro operativo web in stile FIELD scuro con mappa live, dispatch CAD, esiti di chiusura, unità consigliate, zone di allerta, registro attività, rapporti e statistiche, roster, SOS, chat e PTT dal browser, più operatori multi-dispositivo e QR per ogni dispositivo. Verificato con `flutter analyze`, test client e test end-to-end del relay; build native e consegna FCM reale richiedono SDK, firma e un progetto Firebase esterni al repository.
 
 ## Funzioni
 
@@ -17,7 +17,8 @@ Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Doc
 - **Presenza e status code** (`10-8`, `10-6`, `10-7`, `CODE-3`, `CODE-4`).
 - **Chat e PTT diretti 1:1**: messaggi e voce solo con un operatore scelto. La chat di canale è cifrata AES-256-GCM; la chat e la voce dirette non sono cifrate end-to-end.
 - **Dispatch 911**: scheda dedicata a comandante e dispatcher con chiamate CAD P1–P3, mappa live di unità e chiamate, assegnazione unità, stati (nuova, assegnata, in route, sul posto, chiusa), cronologia note, invio coordinate in chat diretta, broadcast a tutte le unità e rubrica operatori.
-- **Console operativa web `/console`**: il Docker del relay diventa la centrale. Mappa live, coda CAD con priorità, assegnazione e note, roster con stato e batteria, registro SOS con presa in carico, chat diretta con ogni operatore, PTT dal browser e broadcast. La configurazione (operatori, QR, canali) è nella stessa pagina.
+- **Console operativa web `/console`**: il Docker del relay diventa la centrale, con lo stesso stile FIELD scuro dell'app. Mappa live di unità, chiamate e zone, coda CAD con priorità, assegnazione e note, roster con stato e batteria, registro SOS con presa in carico, chat diretta con ogni operatore, PTT dal browser e broadcast. La configurazione (operatori, QR, canali, zone) è nella stessa pagina.
+- **Centrale in stile Axon**: esito di chiusura delle chiamate (risolta, falso allarme, trasferita, nessuna azione, altro), tempi di presa in carico, arrivo sul posto e chiusura, unità consigliate in base alla posizione GPS della chiamata, zone di allerta geografiche con avviso quando un'unità entra, registro attività filtrabile ed esportabile in CSV, cruscotto con statistiche operative, rapporto scaricabile per ogni chiamata e modelli rapidi per aprire le chiamate. Sono flussi ispirati a sistemi come Axon Respond/Fusus, senza integrare prodotti Axon, telecamere o servizi esterni.
 - **Postazione CENTRALE**: la console web entra nel relay come dispositivo dispatcher `CENTRALE`. Le unità la vedono nell'app e possono rispondere in chat o PTT diretto dall'app; non serve un telefono dedicato alla centrale.
 - **Registrazioni locali** WAV di TX/RX, con riproduzione e cancellazione.
 - **Background**: foreground service Android, watchdog WebSocket con riconnessione rapida, audio background iOS, notifiche locali di sistema e push FCM quando configurate.
@@ -44,7 +45,7 @@ Radio tattica PTT self-hosted per Android e iOS. L'app si collega a un relay Doc
 - `umbrel/tactical-radio-relay/`: manifest e compose per l'installazione Umbrel.
 - `docker-compose.yml`: relay standalone.
 - Protocollo WebSocket: autenticazione con token HMAC, `join_channel`, `ptt_start`/`ptt_end`, envelope audio, messaggi, presenza, posizione, status, SOS, `direct_message`, `direct_ptt_start`/`direct_ptt_end`, `direct_audio`, `direct_history`, `incident_create`/`incident_update`/`incident_assign`/`incident_note`, `dispatch_broadcast` e `console_auth` (biglietto a breve scadenza per la console web).
-- Il relay non decifra audio o messaggi di canale. Non conserva le chiavi dei canali; conserva metadati minimi (nominativi, canali, presenza, ultimo fix, messaggi cifrati, SOS). Le chat dirette arrivano al relay in base64 e restano sul disco del relay finché non vengono ruotate: non sono E2EE. Le chiamate CAD sono metadati operativi (titolo, priorità, stato, note, assegnazioni, posizione) e restano nel JSON del relay.
+- Il relay non decifra audio o messaggi di canale. Non conserva le chiavi dei canali; conserva metadati minimi (nominativi, canali, presenza, ultimo fix, messaggi cifrati, SOS). Le chat dirette arrivano al relay in base64 e restano sul disco del relay finché non vengono ruotate: non sono E2EE. Le chiamate CAD sono metadati operativi (titolo, priorità, stato, esito, tempi, note, assegnazioni, posizione) e restano nel JSON del relay. Anche il registro attività e le zone di allerta restano nel JSON del relay.
 
 ## Avvio rapido del relay (standalone)
 
@@ -109,7 +110,7 @@ La centrale principale è la pagina web `/console` del relay. La scheda **Dispat
 6. **Broadcast**: dal contatto **TUTTE LE UNITÀ** invia un messaggio a tutte le unità collegate; compare come notifica nella centrale notifiche dell'app.
 7. **SOS**: la console mostra gli SOS attivi, permette di prenderli in carico e di chiuderli.
 
-La chat e l'audio diretti della console usano payload in chiaro (`plain`) verso la postazione CENTRALE: non sono E2EE. Il PTT dal browser richiede HTTPS e il permesso del microfono. Le chiamate e le note sono metadati operativi salvati nel relay. Non sono incluse telecamere, acquisizione prove, trascrizione AI o integrazioni con CAD/RMS esterni.
+La chat e l'audio diretti della console usano payload in chiaro (`plain`) verso la postazione CENTRALE: non sono E2EE. Il PTT dal browser richiede HTTPS e il permesso del microfono. Le chiamate e le note sono metadati operativi salvati nel relay. Le funzioni di centrale (unità consigliate, esiti di chiusura, registro attività, zone di allerta, rapporti) si ispirano ai flussi operativi di sistemi come Axon Respond/Fusus, ma non integrano prodotti Axon, telecamere, acquisizione prove, trascrizione AI o CAD/RMS esterni.
 
 ## Tailscale (consigliato)
 
@@ -125,11 +126,11 @@ Per lo sviluppo locale si può usare un certificato self-signed installato come 
 
 ## Umbrel
 
-La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.6.0` (dal tag Git `v1.6.0`) e `sha-…`.
+La cartella `umbrel/tactical-radio-relay/` contiene `umbrel-app.yml`, `docker-compose.yml` e l'icona. L'immagine `ghcr.io/gigiomiccio425/tactical-radio-relay` la pubblica il workflow `.github/workflows/relay-image.yml` a ogni push su `main` e a ogni tag `v*`, per amd64 e arm64, con i tag `latest`, `1.7.0` (dal tag Git `v1.7.0`) e `sha-…`.
 
 ```bash
-docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.6.0 ./server
-docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.6.0
+docker build -t ghcr.io/<tuo-utente>/tactical-radio-relay:1.7.0 ./server
+docker push ghcr.io/<tuo-utente>/tactical-radio-relay:1.7.0
 ```
 
 Poi:
@@ -222,7 +223,7 @@ flutter analyze
 flutter test
 ```
 
-Il relay ha test end-to-end su pairing, operatori multi-dispositivo, cancellazione, WebSocket, PTT, chat dirette, cifratura, SOS e console web (biglietto, CAD, chat e PTT). L'app ha test su PTT, mixer PCM, cifratura, effetti radio, widget e screenshot di layout a 390×844. Non sono inclusi test su dispositivo reale, background iOS o consegna FCM, perché richiedono hardware e credenziali.
+Il relay ha test end-to-end su pairing, operatori multi-dispositivo, cancellazione, WebSocket, PTT, chat dirette, cifratura, SOS e console web (biglietto, CAD, esiti, registro attività, zone di allerta, chat e PTT). L'app ha test su PTT, mixer PCM, cifratura, effetti radio, widget e screenshot di layout a 390×844. Non sono inclusi test su dispositivo reale, background iOS o consegna FCM, perché richiedono hardware e credenziali.
 
 ## Struttura
 

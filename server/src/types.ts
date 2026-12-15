@@ -89,6 +89,12 @@ export interface SosEvent {
 export type IncidentPriority = 'P1' | 'P2' | 'P3';
 export type IncidentStatus = 'new' | 'assigned' | 'enroute' | 'onscene' | 'closed';
 export type IncidentCategory = 'medical' | 'fire' | 'security' | 'traffic' | 'other';
+export type IncidentDisposition =
+  | 'resolved'
+  | 'false_alarm'
+  | 'transferred'
+  | 'no_action'
+  | 'other';
 
 export interface IncidentNote {
   id: string;
@@ -114,6 +120,35 @@ export interface Incident {
   createdByCallsign: string;
   assignedDeviceIds: string[];
   notes: IncidentNote[];
+  /** Esito scelto alla chiusura (codice di chiusura in stile CAD). */
+  disposition?: IncidentDisposition;
+  /** Tempi di presa in carico usati per i rapporti operativi. */
+  firstAssignedAt?: string;
+  firstOnSceneAt?: string;
+  closedAt?: string;
+}
+
+/** Riga del registro attività della centrale (audit trail operativo). */
+export interface AuditEvent {
+  id: string;
+  at: string;
+  category: 'incident' | 'sos' | 'unit' | 'zone' | 'dispatch' | 'system';
+  action: string;
+  text: string;
+  actor: string;
+  incidentId?: string;
+  deviceId?: string;
+}
+
+/** Zona di allerta geografica: avvisa la centrale quando un'unità entra. */
+export interface AlertZone {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  createdAt: string;
+  createdBy: string;
 }
 
 export interface PairingCode {
@@ -138,6 +173,8 @@ export interface PersistedState {
   incidents: Incident[];
   sos: SosEvent[];
   pairing: PairingCode[];
+  audit: AuditEvent[];
+  zones: AlertZone[];
 }
 
 export interface ServerMeta {

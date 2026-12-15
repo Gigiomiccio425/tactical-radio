@@ -6,11 +6,13 @@ import { clientMessageSchema } from './protocol';
 import type { PushService } from './push';
 import { CONSOLE_DEVICE_ID, type JsonStore } from './store';
 import type {
+  AuditEvent,
   Channel,
   Device,
   Envelope,
   Incident,
   IncidentCategory,
+  IncidentDisposition,
   IncidentPriority,
   IncidentStatus,
   MemberView,
@@ -24,6 +26,22 @@ const AUTH_TIMEOUT_MS = 15_000;
 const TALK_TIMEOUT_MS = 6_000;
 const HEARTBEAT_MS = 30_000;
 const MAX_RATE_PER_SECOND = 90;
+
+const INCIDENT_STATUS_LABEL: Record<IncidentStatus, string> = {
+  new: 'NUOVA',
+  assigned: 'ASSEGNATA',
+  enroute: 'IN ROUTE',
+  onscene: 'SUL POSTO',
+  closed: 'CHIUSA',
+};
+
+const DISPOSITION_LABEL: Record<IncidentDisposition, string> = {
+  resolved: 'RISOLTA',
+  false_alarm: 'FALSO ALLARME',
+  transferred: 'TRASFERITA',
+  no_action: 'NESSUNA AZIONE',
+  other: 'ALTRO',
+};
 
 interface Talker {
   deviceId: string;
@@ -75,6 +93,8 @@ export class RelayHub {
   // Chiamate dirette 1:1. Chiave: dispositivo chiamante -> dispositivo
   // chiamato. Una sola trasmissione diretta per dispositivo alla volta.
   private readonly directTalkers = new Map<string, DirectTalker>();
+  // Stato dentro/fuori per coppia zona-unità: evita avvisi ripetuti.
+  private readonly zonePresence = new Map<string, boolean>();
   private readonly heartbeat: NodeJS.Timeout;
   private closed = false;
 
@@ -194,6 +214,13 @@ export class RelayHub {
     });
 
     this.broadcast({ type: 'sos', event });
+    this.recordAudit({
+      category: 'sos',
+      action: 'created',
+      actor: device.callsign,
+      deviceId: device.id,
+      text: `SOS da ${device.callsign}${input.message ? ' · ' + input.message.slice(0, 100) : ''}`,
+    });
     const targets = this.push.targetsFromDevices(
       this.store.listDevices().filter((candidate) => candidate.pushToken),
       device.id,
@@ -227,6 +254,13 @@ export class RelayHub {
         callsign: device.callsign,
         acknowledgedBy: event.acknowledgedBy,
       });
+      this.recordAudit({
+        category: 'sos',
+        action: 'ack',
+        actor: device.callsign,
+        deviceId: device.id,
+        text: `${device.callsign} ha preso in carico il SOS di ${event.callsign}`,
+      });
     }
     return { event, alreadyAcknowledged };
   }
@@ -251,6 +285,7 @@ export class RelayHub {
   }
 
   private finishSos(sosId: string, resolvedBy: string): SosEvent | null {
+    const target = this.store.findSos(sosId);
     const resolved = this.store.resolveSos(sosId, resolvedBy);
     if (!resolved) {
       return null;
@@ -260,6 +295,13 @@ export class RelayHub {
       sosId,
       resolvedBy,
       resolvedAt: resolved.resolvedAt ?? new Date().toISOString(),
+    });
+    this.recordAudit({
+      category: 'sos',
+      action: 'resolved',
+      actor: resolvedBy,
+      ...(target ? { deviceId: target.deviceId } : {}),
+      text: `SOS${target ? ' di ' + target.callsign : ''} chiuso da ${resolvedBy}`,
     });
     return resolved;
   }
@@ -748,6 +790,13 @@ export class RelayHub {
     }
     const incident = this.store.createIncident(input, device);
     this.broadcast({ type: 'incident_created', incident });
+    this.recordAudit({
+      category: 'incident',
+      action: 'created',
+      actor: device.callsign,
+      incidentId: incident.id,
+      text: `${incident.id} aperta · ${incident.title} (${incident.priority})`,
+    });
   }
 
   private updateIncident(
@@ -757,6 +806,7 @@ export class RelayHub {
       title?: string;
       priority?: IncidentPriority;
       status?: IncidentStatus;
+      disposition?: IncidentDisposition | null;
       summary?: string;
       lat?: number;
       lng?: number;
@@ -775,10 +825,19 @@ export class RelayHub {
       this.sendError(conn, 'bad_message', 'Coordinate incomplete');
       return;
     }
+    const existing = this.store.findIncident(input.incidentId);
+    const before = existing
+      ? {
+          status: existing.status,
+          priority: existing.priority,
+          disposition: existing.disposition,
+        }
+      : null;
     const incident = this.store.updateIncident(input.incidentId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.priority !== undefined ? { priority: input.priority } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
       ...(input.summary !== undefined ? { summary: input.summary } : {}),
       ...(input.lat !== undefined && input.lng !== undefined
         ? { lat: input.lat, lng: input.lng }
@@ -792,6 +851,25 @@ export class RelayHub {
       return;
     }
     this.broadcast({ type: 'incident_updated', incident });
+    let text = `${incident.id} aggiornata`;
+    let action = 'updated';
+    if (before && before.status !== incident.status) {
+      action = 'status';
+      text = `${incident.id} · stato ${INCIDENT_STATUS_LABEL[incident.status]}`;
+    } else if (before && before.priority !== incident.priority) {
+      action = 'priority';
+      text = `${incident.id} · priorità ${incident.priority}`;
+    } else if (incident.disposition && (!before || before.disposition !== incident.disposition)) {
+      action = 'disposition';
+      text = `${incident.id} · esito ${DISPOSITION_LABEL[incident.disposition]}`;
+    }
+    this.recordAudit({
+      category: 'incident',
+      action,
+      actor: device.callsign,
+      incidentId: incident.id,
+      text,
+    });
   }
 
   private assignIncident(
@@ -813,12 +891,27 @@ export class RelayHub {
         return;
       }
     }
+    const existing = this.store.findIncident(input.incidentId);
+    const previous = new Set(existing?.assignedDeviceIds ?? []);
     const incident = this.store.assignIncident(input.incidentId, input.deviceIds);
     if (!incident) {
       this.sendError(conn, 'incident_not_found', 'Chiamata inesistente');
       return;
     }
     this.broadcast({ type: 'incident_updated', incident });
+    const added = incident.assignedDeviceIds.filter((id) => !previous.has(id));
+    if (added.length > 0) {
+      const callsigns = added
+        .map((id) => this.store.findDevice(id)?.callsign ?? id.slice(0, 8))
+        .join(' / ');
+      this.recordAudit({
+        category: 'incident',
+        action: 'assigned',
+        actor: device.callsign,
+        incidentId: incident.id,
+        text: `${incident.id} · unità assegnate: ${callsigns}`,
+      });
+    }
   }
 
   private addIncidentNote(
@@ -839,6 +932,13 @@ export class RelayHub {
       return;
     }
     this.broadcast({ type: 'incident_updated', incident });
+    this.recordAudit({
+      category: 'incident',
+      action: 'note',
+      actor: device.callsign,
+      incidentId: incident.id,
+      text: `${incident.id} · nota: ${input.text.trim().slice(0, 120)}`,
+    });
   }
 
   private broadcastDispatch(conn: Conn, text: string): void {
@@ -850,12 +950,19 @@ export class RelayHub {
       this.sendError(conn, 'forbidden', 'Solo la centrale può trasmettere a tutte le unità');
       return;
     }
+    const clean = text.trim().slice(0, 240);
     this.broadcast({
       type: 'dispatch_broadcast',
-      text: text.trim().slice(0, 240),
+      text: clean,
       fromDeviceId: device.id,
       fromCallsign: device.callsign,
       at: new Date().toISOString(),
+    });
+    this.recordAudit({
+      category: 'dispatch',
+      action: 'broadcast',
+      actor: device.callsign,
+      text: `Broadcast: ${clean}`,
     });
   }
 
@@ -1095,6 +1202,7 @@ export class RelayHub {
       heading: message.heading ?? null,
       battery: message.battery ?? this.batteries.get(device.id) ?? null,
     });
+    this.checkZones(device, message.lat, message.lng);
   }
 
   private relayStatus(conn: Conn, status: TacticalStatus): void {
@@ -1102,6 +1210,7 @@ export class RelayHub {
     if (!device) {
       return;
     }
+    const previous = this.statuses.get(device.id);
     conn.status = status;
     this.statuses.set(device.id, status);
     this.broadcast({
@@ -1111,6 +1220,15 @@ export class RelayHub {
       status,
       at: new Date().toISOString(),
     });
+    if (previous !== status) {
+      this.recordAudit({
+        category: 'unit',
+        action: 'status',
+        actor: device.callsign,
+        deviceId: device.id,
+        text: `${device.callsign} · stato ${status}`,
+      });
+    }
   }
 
   private handleSosAck(conn: Conn, sosId: string): void {
@@ -1141,6 +1259,64 @@ export class RelayHub {
         throw error;
       }
     }
+  }
+
+  /** Avvisa la console che l'elenco zone è cambiato. */
+  notifyZonesChanged(): void {
+    this.sendToDevice(CONSOLE_DEVICE_ID, {
+      type: 'zones',
+      zones: this.store.listZones(),
+    });
+  }
+
+  forgetZone(zoneId: string): void {
+    const prefix = `${zoneId}|`;
+    for (const key of [...this.zonePresence.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.zonePresence.delete(key);
+      }
+    }
+  }
+
+  private checkZones(device: Device, lat: number, lng: number): void {
+    if (device.id === CONSOLE_DEVICE_ID) {
+      return;
+    }
+    for (const zone of this.store.listZones()) {
+      const key = `${zone.id}|${device.id}`;
+      const inside = haversineMeters(lat, lng, zone.lat, zone.lng) <= zone.radiusMeters;
+      const was = this.zonePresence.get(key) === true;
+      if (inside === was) {
+        continue;
+      }
+      this.zonePresence.set(key, inside);
+      if (!inside) {
+        continue;
+      }
+      this.sendToDevice(CONSOLE_DEVICE_ID, {
+        type: 'zone_alert',
+        zone,
+        deviceId: device.id,
+        callsign: device.callsign,
+        lat,
+        lng,
+        at: new Date().toISOString(),
+      });
+      this.recordAudit({
+        category: 'zone',
+        action: 'entered',
+        actor: device.callsign,
+        deviceId: device.id,
+        text: `${device.callsign} è entrata nella zona ${zone.label}`,
+      });
+    }
+  }
+
+  /** Registra una riga del registro attività e la manda alla console. */
+  private recordAudit(input: Omit<AuditEvent, 'id' | 'at'>): AuditEvent {
+    const event = this.store.addAuditEvent(input);
+    this.sendToDevice(CONSOLE_DEVICE_ID, { type: 'audit_event', event });
+    return event;
   }
 
   private memberView(device: Device): MemberView {
@@ -1270,6 +1446,18 @@ export class RelayHub {
 
 function directKey(fromDeviceId: string, toDeviceId: string): string {
   return `${fromDeviceId}|${toDeviceId}`;
+}
+
+/** Distanza geografica in metri (formula di Haversine). */
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const radius = 6371000;
+  const toRad = (value: number): number => (value * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * radius * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 export type { Channel, StoredMessage };

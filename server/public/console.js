@@ -24,6 +24,59 @@
     traffic: 'TRAFFICO',
     other: 'ALTRO'
   };
+  var DISPOSITION_LABEL = {
+    resolved: 'RISOLTA',
+    false_alarm: 'FALSO ALLARME',
+    transferred: 'TRASFERITA',
+    no_action: 'NESSUNA AZIONE',
+    other: 'ALTRO'
+  };
+  var AUDIT_LABEL = {
+    incident: 'CHIAMATA',
+    sos: 'SOS',
+    unit: 'UNITÀ',
+    zone: 'ZONA',
+    dispatch: 'MESSAGGI',
+    system: 'SISTEMA'
+  };
+  var TEMPLATES = {
+    traffic: {
+      title: 'Incidente stradale',
+      category: 'traffic',
+      priority: 'P2',
+      summary: 'Veicoli coinvolti, feriti e viabilità da verificare.'
+    },
+    medical: {
+      title: 'Malore',
+      category: 'medical',
+      priority: 'P1',
+      summary: 'Persona non in grado di rispondere. Chiedere intervento sanitario.'
+    },
+    fire: {
+      title: 'Incendio',
+      category: 'fire',
+      priority: 'P1',
+      summary: 'Fumo o fiamme visibili. Delimitare l\'area e tenere lontane le persone.'
+    },
+    security: {
+      title: 'Furto in corso',
+      category: 'security',
+      priority: 'P1',
+      summary: 'Segnalata presenza sospetta. Non intervenire da soli.'
+    },
+    missing: {
+      title: 'Persona scomparsa',
+      category: 'security',
+      priority: 'P2',
+      summary: 'Raccogliere ultimo avvistamento e descrizione della persona.'
+    },
+    flood: {
+      title: 'Allagamento',
+      category: 'fire',
+      priority: 'P2',
+      summary: 'Acqua su strada o ingresso. Verificare sicurezza e viabilità.'
+    }
+  };
   var ROLE_LABEL = {
     operator: 'OPERATORE',
     commander: 'COMANDANTE',
@@ -63,6 +116,9 @@
     broadcasts: [],
     broadcastUnread: 0,
     showClosed: false,
+    audit: [],
+    zones: [],
+    auditFilter: 'all',
     noteDraft: '',
     pairOperator: null,
     editing: null,
@@ -160,6 +216,66 @@
       return Math.floor(delta / 3600000) + ' h';
     }
     return Math.floor(delta / 86400000) + ' g';
+  }
+
+  function parseTime(iso) {
+    var time = Date.parse(iso || '');
+    return Number.isFinite(time) ? time : null;
+  }
+
+  function fmtDuration(ms) {
+    if (ms == null || !Number.isFinite(ms) || ms < 0) {
+      return '—';
+    }
+    var seconds = Math.round(ms / 1000);
+    if (seconds < 60) {
+      return seconds + ' s';
+    }
+    var minutes = Math.round(seconds / 60);
+    if (minutes < 60) {
+      return minutes + ' min';
+    }
+    var hours = Math.floor(minutes / 60);
+    var rem = minutes % 60;
+    return hours + ' h' + (rem ? ' ' + rem + ' min' : '');
+  }
+
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    var radius = 6371;
+    var toRad = function (value) { return (value * Math.PI) / 180; };
+    var dLat = toRad(lat2 - lat1);
+    var dLng = toRad(lng2 - lng1);
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return radius * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function downloadText(filename, text, mime) {
+    try {
+      var blob = new Blob([text], { type: mime || 'text/plain' });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      return true;
+    } catch (error) {
+      toast('Download non riuscito.', 'error');
+      return false;
+    }
+  }
+
+  function csvCell(value) {
+    var text = value == null ? '' : String(value);
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function csvLine(values) {
+    return values.map(csvCell).join(',');
   }
 
   function humanError(code) {
@@ -454,6 +570,9 @@
     state.unread.clear();
     state.broadcasts = [];
     state.broadcastUnread = 0;
+    state.audit = [];
+    state.zones = [];
+    state.auditFilter = 'all';
     state.section = 'ops';
     state.selectedIncident = null;
     state.selectedUnit = null;
@@ -472,6 +591,7 @@
     clearTimeout(toastTimer);
     $('operatorForm').reset();
     $('channelForm').reset();
+    $('zoneForm').reset();
     $('incidentForm').reset();
     $('editForm').reset();
     $('messageInput').value = '';
@@ -485,6 +605,9 @@
     $('editError').textContent = '';
     $('broadcastContact').classList.remove('selected');
     $('toggleClosed').classList.remove('selected');
+    document.querySelectorAll('[data-audit-filter]').forEach(function (button) {
+      button.classList.toggle('selected', button.getAttribute('data-audit-filter') === 'all');
+    });
     document.querySelectorAll('.modal').forEach(function (modal) {
       modal.hidden = true;
     });
@@ -548,6 +671,12 @@
         });
       }
     }
+    if (Array.isArray(data.audit)) {
+      state.audit = data.audit;
+    }
+    if (Array.isArray(data.zones)) {
+      state.zones = data.zones;
+    }
   }
 
   async function refreshOverview(silent) {
@@ -561,10 +690,16 @@
       if (state.section === 'config') {
         renderConfig();
       }
+      if (state.section === 'reports') {
+        renderReports();
+      }
       if (!state.wsReady) {
         renderAll();
       } else {
         renderHeader();
+        if (state.section === 'ops') {
+          drawMap();
+        }
       }
       if (!silent) {
         toast('Configurazione aggiornata.');
@@ -808,6 +943,35 @@
           state.sos.delete(message.sosId);
           renderSos();
           renderHeader();
+        }
+        break;
+      case 'audit_event':
+        if (message.event) {
+          state.audit = state.audit.filter(function (item) {
+            return item.id !== message.event.id;
+          });
+          state.audit.unshift(message.event);
+          if (state.audit.length > 300) {
+            state.audit.length = 300;
+          }
+          if (state.section === 'reports') {
+            renderReports();
+          }
+        }
+        break;
+      case 'zones':
+        state.zones = message.zones || [];
+        if (state.section === 'ops') {
+          drawMap();
+        }
+        if (state.section === 'config') {
+          renderConfigZones();
+        }
+        break;
+      case 'zone_alert':
+        if (message.zone) {
+          toast('ZONA · ' + (message.callsign || 'Unità') + ' in ' + message.zone.label, 'warn');
+          beep('message');
         }
         break;
       case 'error':
@@ -1402,6 +1566,8 @@
       requestAnimationFrame(drawMap);
     } else if (state.section === 'contacts') {
       renderContacts();
+    } else if (state.section === 'reports') {
+      renderReports();
     } else if (state.section === 'config') {
       renderConfig();
     }
@@ -1597,6 +1763,22 @@
     pills.appendChild(prio);
     pills.appendChild(el('span', 'pill ' + incident.status, INCIDENT_STATUS[incident.status] || incident.status));
     pills.appendChild(el('span', 'pill', 'APERTA ' + fmtTime(incident.createdAt)));
+    if (incident.disposition) {
+      pills.appendChild(el('span', 'pill online', DISPOSITION_LABEL[incident.disposition] || incident.disposition));
+    }
+    var createdTime = parseTime(incident.createdAt);
+    var assignedTime = parseTime(incident.firstAssignedAt);
+    var sceneTime = parseTime(incident.firstOnSceneAt);
+    var closedTime = parseTime(incident.closedAt);
+    if (createdTime != null && assignedTime != null && assignedTime >= createdTime) {
+      pills.appendChild(el('span', 'pill', 'PRESA ' + fmtDuration(assignedTime - createdTime)));
+    }
+    if (createdTime != null && sceneTime != null && sceneTime >= createdTime) {
+      pills.appendChild(el('span', 'pill', 'SUL POSTO ' + fmtDuration(sceneTime - createdTime)));
+    }
+    if (createdTime != null && closedTime != null && closedTime >= createdTime) {
+      pills.appendChild(el('span', 'pill', 'CHIUSA IN ' + fmtDuration(closedTime - createdTime)));
+    }
     wrap.appendChild(pills);
 
     var grid = el('div', 'detail-grid');
@@ -1630,8 +1812,29 @@
     var sWrap = el('div');
     sWrap.appendChild(statusLabel);
     sWrap.appendChild(statusSelect);
+    var dispLabel = el('label', null, 'Esito');
+    var dispSelect = document.createElement('select');
+    dispSelect.setAttribute('aria-label', 'Esito della chiamata');
+    var dispEmpty = document.createElement('option');
+    dispEmpty.value = '';
+    dispEmpty.textContent = '—';
+    dispSelect.appendChild(dispEmpty);
+    Object.keys(DISPOSITION_LABEL).forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = DISPOSITION_LABEL[value];
+      option.selected = incident.disposition === value;
+      dispSelect.appendChild(option);
+    });
+    dispSelect.addEventListener('change', function () {
+      sendIncidentUpdate(incident.id, { disposition: dispSelect.value || null });
+    });
+    var dWrap = el('div');
+    dWrap.appendChild(dispLabel);
+    dWrap.appendChild(dispSelect);
     grid.appendChild(pWrap);
     grid.appendChild(sWrap);
+    grid.appendChild(dWrap);
     wrap.appendChild(grid);
 
     var loc = el('div', 'detail-loc');
@@ -1702,6 +1905,60 @@
     assignedSection.appendChild(assignButton);
     wrap.appendChild(assignedSection);
 
+    // Dispatch assistito: unità più vicine alla chiamata, in stile Axon Respond.
+    var recSection = el('div', 'detail-section');
+    recSection.appendChild(el('h3', null, 'Unità consigliate'));
+    if (incident.lat == null || incident.lng == null) {
+      recSection.appendChild(el('div', 'muted', 'Aggiungi le coordinate alla chiamata per vedere le unità più vicine.'));
+    } else {
+      var nearby = units().filter(function (member) {
+        return member.location && Number.isFinite(member.location.lat) && Number.isFinite(member.location.lng);
+      }).map(function (member) {
+        return {
+          member: member,
+          km: haversineKm(Number(incident.lat), Number(incident.lng), member.location.lat, member.location.lng)
+        };
+      });
+      nearby.sort(function (a, b) {
+        if (a.member.online !== b.member.online) {
+          return a.member.online ? -1 : 1;
+        }
+        return a.km - b.km;
+      });
+      var recommended = nearby.slice(0, 5);
+      if (!recommended.length) {
+        recSection.appendChild(el('div', 'muted', 'Nessuna unità con posizione GPS.'));
+      } else {
+        var recList = el('div', 'rec-list');
+        recommended.forEach(function (entry) {
+          var member = entry.member;
+          var row = el('div', 'rec-row');
+          var info = el('span', 'rec-info');
+          info.appendChild(el('b', null, member.callsign + (member.online ? '' : ' · offline')));
+          info.appendChild(el('small', null,
+            (STATUS_LABEL[member.status] || '10-7') +
+            (member.battery != null ? ' · batteria ' + member.battery + '%' : '')));
+          row.appendChild(info);
+          row.appendChild(el('span', 'rec-dist', entry.km < 1
+            ? Math.round(entry.km * 1000) + ' m'
+            : entry.km.toFixed(1) + ' km'));
+          var isAssigned = assigned.indexOf(member.deviceId) >= 0;
+          var addButton = el('button', 'mini' + (isAssigned ? ' selected' : ''), isAssigned ? 'ASSEGNATA' : 'ASSEGNA');
+          addButton.type = 'button';
+          addButton.disabled = isAssigned;
+          addButton.addEventListener('click', function () {
+            var ids = assigned.slice();
+            pushUnique(ids, member.deviceId);
+            wsSend({ type: 'incident_assign', incidentId: incident.id, deviceIds: ids });
+          });
+          row.appendChild(addButton);
+          recList.appendChild(row);
+        });
+        recSection.appendChild(recList);
+      }
+    }
+    wrap.appendChild(recSection);
+
     var notesSection = el('div', 'detail-section');
     notesSection.appendChild(el('h3', null, 'Cronologia'));
     var notes = el('div', 'notes');
@@ -1749,6 +2006,20 @@
     wrap.appendChild(notesSection);
 
     var actions = el('div', 'detail-actions');
+    var report = el('button', 'mini ghost', 'SCARICA RAPPORTO');
+    report.type = 'button';
+    report.addEventListener('click', function () {
+      downloadIncidentReport(incident);
+    });
+    actions.appendChild(report);
+    if (incident.lat != null && incident.lng != null) {
+      var zoneButton = el('button', 'mini ghost', 'CREA ZONA 300 M');
+      zoneButton.type = 'button';
+      zoneButton.addEventListener('click', function () {
+        createZoneFromIncident(incident);
+      });
+      actions.appendChild(zoneButton);
+    }
     var coords = el('button', 'mini', 'INVIA COORDINATE');
     coords.type = 'button';
     coords.disabled = incident.lat == null || assigned.length === 0;
@@ -2041,13 +2312,35 @@
     };
 
     var center = project(centerLat, centerLng);
-    ctx.strokeStyle = 'rgba(101,199,255,0.18)';
+    ctx.strokeStyle = 'rgba(155,212,255,0.18)';
     ctx.beginPath();
     ctx.moveTo(center.x - 7, center.y);
     ctx.lineTo(center.x + 7, center.y);
     ctx.moveTo(center.x, center.y - 7);
     ctx.lineTo(center.x, center.y + 7);
     ctx.stroke();
+
+    (state.zones || []).forEach(function (zone) {
+      if (!Number.isFinite(zone.lat) || !Number.isFinite(zone.lng)) {
+        return;
+      }
+      var zoneCenter = project(zone.lat, zone.lng);
+      var radiusPx = Math.max(8, (Number(zone.radiusMeters) / 111320) * scale);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(zoneCenter.x, zoneCenter.y, radiusPx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,178,92,0.07)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,178,92,0.55)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,178,92,0.9)';
+      ctx.font = '8px ui-monospace, monospace';
+      ctx.fillText(zone.label, zoneCenter.x + Math.min(radiusPx, 12) + 4, zoneCenter.y - Math.min(radiusPx, 12) - 4);
+      ctx.restore();
+    });
 
     ctx.font = '9px ui-monospace, monospace';
     ctx.textBaseline = 'middle';
@@ -2269,7 +2562,285 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Configurazione (operatori, QR, canali, SOS)
+  // Rapporti e registro attività
+  // ---------------------------------------------------------------------------
+
+  function renderReports() {
+    renderReportStats();
+    renderAudit();
+  }
+
+  function renderReportStats() {
+    var wrap = $('reportStats');
+    if (!wrap) {
+      return;
+    }
+    clear(wrap);
+    var incidents = [];
+    state.incidents.forEach(function (incident) {
+      incidents.push(incident);
+    });
+    var open = 0;
+    var closed = 0;
+    var today = 0;
+    var now = new Date();
+    var startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var assignDurations = [];
+    var sceneDurations = [];
+    var closeDurations = [];
+    var byPriority = { P1: 0, P2: 0, P3: 0 };
+    var byCategory = {};
+    var byUnit = {};
+    var dispositions = {};
+    incidents.forEach(function (incident) {
+      if (incident.status === 'closed') {
+        closed += 1;
+      } else {
+        open += 1;
+      }
+      var created = parseTime(incident.createdAt);
+      if (created != null && created >= startOfDay) {
+        today += 1;
+      }
+      byPriority[incident.priority] = (byPriority[incident.priority] || 0) + 1;
+      byCategory[incident.category] = (byCategory[incident.category] || 0) + 1;
+      if (incident.disposition) {
+        dispositions[incident.disposition] = (dispositions[incident.disposition] || 0) + 1;
+      }
+      var assignedAt = parseTime(incident.firstAssignedAt);
+      var sceneAt = parseTime(incident.firstOnSceneAt);
+      var closedAt = parseTime(incident.closedAt);
+      if (created != null && assignedAt != null && assignedAt >= created) {
+        assignDurations.push(assignedAt - created);
+      }
+      if (created != null && sceneAt != null && sceneAt >= created) {
+        sceneDurations.push(sceneAt - created);
+      }
+      if (created != null && closedAt != null && closedAt >= created) {
+        closeDurations.push(closedAt - created);
+      }
+      (incident.assignedDeviceIds || []).forEach(function (id) {
+        var member = memberOf(id);
+        var label = member ? member.callsign : id.slice(0, 8);
+        byUnit[label] = (byUnit[label] || 0) + 1;
+      });
+    });
+    var average = function (list) {
+      if (!list.length) {
+        return null;
+      }
+      var sum = 0;
+      list.forEach(function (value) { sum += value; });
+      return sum / list.length;
+    };
+    var addStat = function (value, label, tone) {
+      var card = el('div', 'stat-card' + (tone ? ' ' + tone : ''));
+      card.appendChild(el('span', 'stat-value', value));
+      card.appendChild(el('span', 'stat-label', label));
+      wrap.appendChild(card);
+    };
+    var avgAssign = average(assignDurations);
+    var avgScene = average(sceneDurations);
+    var avgClose = average(closeDurations);
+    var onlineUnits = units().filter(function (member) { return member.online; }).length;
+    addStat(String(open), 'chiamate aperte', open > 0 ? 'alert' : null);
+    addStat(String(today), 'chiamate oggi');
+    addStat(String(closed), 'chiamate chiuse');
+    addStat(String(state.sos.size), 'SOS attivi', state.sos.size > 0 ? 'danger' : null);
+    addStat(avgAssign == null ? '—' : fmtDuration(avgAssign), 'tempo medio presa in carico');
+    addStat(avgScene == null ? '—' : fmtDuration(avgScene), 'tempo medio sul posto');
+    addStat(avgClose == null ? '—' : fmtDuration(avgClose), 'durata media chiamate chiuse');
+    addStat(onlineUnits + '/' + units().length, 'unità online');
+
+    var breakdown = $('reportBreakdown');
+    clear(breakdown);
+    var addBlock = function (title, rows) {
+      var box = el('div', 'breakdown-block');
+      box.appendChild(el('h3', null, title));
+      if (!rows.length) {
+        box.appendChild(el('div', 'muted', 'Nessun dato.'));
+        breakdown.appendChild(box);
+        return;
+      }
+      rows.forEach(function (row) {
+        var line = el('div', 'breakdown-row');
+        line.appendChild(el('span', null, row[0]));
+        line.appendChild(el('b', null, String(row[1])));
+        box.appendChild(line);
+      });
+      breakdown.appendChild(box);
+    };
+    addBlock('Per priorità', ['P1', 'P2', 'P3'].map(function (key) {
+      return [key, byPriority[key] || 0];
+    }));
+    addBlock('Per tipo', Object.keys(CATEGORY_LABEL).map(function (key) {
+      return [CATEGORY_LABEL[key], byCategory[key] || 0];
+    }));
+    var unitRows = Object.keys(byUnit).map(function (key) {
+      return [key, byUnit[key]];
+    }).sort(function (a, b) {
+      return b[1] - a[1];
+    }).slice(0, 8);
+    addBlock('Unità più impiegate', unitRows.length ? unitRows : [['Nessuna assegnazione', 0]]);
+    addBlock('Esiti di chiusura', Object.keys(DISPOSITION_LABEL).map(function (key) {
+      return [DISPOSITION_LABEL[key], dispositions[key] || 0];
+    }));
+  }
+
+  function renderAudit() {
+    var wrap = $('auditList');
+    if (!wrap) {
+      return;
+    }
+    clear(wrap);
+    var filter = state.auditFilter || 'all';
+    var list = (state.audit || []).filter(function (event) {
+      return filter === 'all' || event.category === filter;
+    });
+    $('auditEmpty').hidden = list.length > 0;
+    $('auditEmpty').textContent = state.audit.length
+      ? 'Nessuna attività per questo filtro.'
+      : 'Nessuna attività registrata.';
+    list.slice(0, 150).forEach(function (event) {
+      var row = el('div', 'audit-row');
+      row.appendChild(el('span', 'audit-time', fmtDateTime(event.at)));
+      var body = el('div', 'audit-body');
+      body.appendChild(el('div', 'audit-text', event.text || ''));
+      var meta = el('div', 'audit-meta');
+      meta.appendChild(el('span', 'pill', AUDIT_LABEL[event.category] || event.category || 'EVENTO'));
+      meta.appendChild(document.createTextNode((event.actor || 'SISTEMA') + (event.incidentId ? ' · ' + event.incidentId : '')));
+      body.appendChild(meta);
+      row.appendChild(body);
+      wrap.appendChild(row);
+    });
+  }
+
+  function exportAuditCsv() {
+    var rows = [csvLine(['ora', 'categoria', 'azione', 'attore', 'chiamata', 'testo'])];
+    (state.audit || []).forEach(function (event) {
+      rows.push(csvLine([
+        event.at || '',
+        event.category || '',
+        event.action || '',
+        event.actor || '',
+        event.incidentId || '',
+        event.text || ''
+      ]));
+    });
+    if (downloadText('registro-attivita.csv', '\ufeff' + rows.join('\r\n'), 'text/csv')) {
+      toast('Registro esportato.');
+    }
+  }
+
+  function exportIncidentsCsv() {
+    var rows = [csvLine([
+      'id', 'titolo', 'tipo', 'priorita', 'stato', 'esito', 'aperta',
+      'presa_in_carico', 'sul_posto', 'chiusa', 'luogo', 'lat', 'lng', 'unita', 'note'
+    ])];
+    var incidents = [];
+    state.incidents.forEach(function (incident) {
+      incidents.push(incident);
+    });
+    incidents.sort(function (a, b) {
+      return String(b.createdAt).localeCompare(String(a.createdAt));
+    });
+    incidents.forEach(function (incident) {
+      rows.push(csvLine([
+        incident.id,
+        incident.title,
+        categoryLabel(incident.category),
+        incident.priority,
+        INCIDENT_STATUS[incident.status] || incident.status,
+        incident.disposition ? (DISPOSITION_LABEL[incident.disposition] || incident.disposition) : '',
+        incident.createdAt || '',
+        incident.firstAssignedAt || '',
+        incident.firstOnSceneAt || '',
+        incident.closedAt || '',
+        incident.locationLabel || '',
+        incident.lat != null ? incident.lat : '',
+        incident.lng != null ? incident.lng : '',
+        assignedCallsigns(incident).join(' / '),
+        (incident.notes || []).length
+      ]));
+    });
+    if (downloadText('chiamate-cad.csv', '\ufeff' + rows.join('\r\n'), 'text/csv')) {
+      toast('Chiamate esportate.');
+    }
+  }
+
+  function downloadIncidentReport(incident) {
+    var lines = [];
+    lines.push('TACTICAL RELAY · RAPPORTO CHIAMATA ' + incident.id);
+    lines.push('Generato: ' + new Date().toLocaleString('it-IT'));
+    lines.push('');
+    lines.push('Titolo: ' + incident.title);
+    lines.push('Tipo: ' + categoryLabel(incident.category));
+    lines.push('Priorità: ' + incident.priority);
+    lines.push('Stato: ' + (INCIDENT_STATUS[incident.status] || incident.status));
+    lines.push('Esito: ' + (incident.disposition ? (DISPOSITION_LABEL[incident.disposition] || incident.disposition) : 'non indicato'));
+    lines.push('Luogo: ' + (incident.locationLabel || 'non indicato'));
+    if (incident.lat != null && incident.lng != null) {
+      lines.push('Coordinate: ' + Number(incident.lat).toFixed(5) + ', ' + Number(incident.lng).toFixed(5));
+    }
+    if (incident.summary) {
+      lines.push('');
+      lines.push('Note iniziali: ' + incident.summary);
+    }
+    lines.push('');
+    lines.push('Tempi');
+    lines.push('- Apertura: ' + fmtDateTime(incident.createdAt));
+    lines.push('- Presa in carico: ' + fmtDateTime(incident.firstAssignedAt));
+    lines.push('- Primo arrivo sul posto: ' + fmtDateTime(incident.firstOnSceneAt));
+    lines.push('- Chiusura: ' + fmtDateTime(incident.closedAt));
+    lines.push('');
+    lines.push('Unità assegnate: ' + (assignedCallsigns(incident).join(', ') || 'nessuna'));
+    lines.push('');
+    lines.push('Cronologia');
+    var incidentNotes = incident.notes || [];
+    if (!incidentNotes.length) {
+      lines.push('Nessuna nota.');
+    }
+    incidentNotes.forEach(function (note) {
+      lines.push('[' + fmtDateTime(note.at) + '] ' + note.authorCallsign + ': ' + note.text);
+    });
+    lines.push('');
+    lines.push('Aperta da: ' + (incident.createdByCallsign || '—'));
+    if (downloadText(incident.id + '-rapporto.txt', lines.join('\r\n'), 'text/plain')) {
+      toast('Rapporto ' + incident.id + ' scaricato.');
+    }
+  }
+
+  async function createZoneFromIncident(incident) {
+    if (incident.lat == null || incident.lng == null) {
+      toast('Servono le coordinate della chiamata.', 'warn');
+      return;
+    }
+    var label = (incident.id + ' · ' + incident.title).slice(0, 60);
+    try {
+      var data = await api('/zones', {
+        method: 'POST',
+        body: JSON.stringify({
+          label: label,
+          lat: Number(incident.lat),
+          lng: Number(incident.lng),
+          radiusMeters: 300
+        })
+      });
+      state.zones = data.zones || state.zones;
+      toast('Zona di allerta creata: ' + label + ' (300 m).');
+      if (state.section === 'ops') {
+        drawMap();
+      }
+      if (state.section === 'config') {
+        renderConfigZones();
+      }
+    } catch (error) {
+      toast(humanError(error.message), 'error');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Configurazione (operatori, QR, canali, zone, SOS)
   // ---------------------------------------------------------------------------
 
   function renderConfig() {
@@ -2287,7 +2858,35 @@
       channels.appendChild(li);
     });
 
+    renderConfigZones();
     renderConfigOperators(data.operators || []);
+  }
+
+  function renderConfigZones() {
+    var wrap = $('configZones');
+    if (!wrap) {
+      return;
+    }
+    clear(wrap);
+    var zones = state.zones || [];
+    $('configZonesEmpty').hidden = zones.length > 0;
+    zones.forEach(function (zone) {
+      var li = document.createElement('li');
+      var text = document.createElement('span');
+      var name = document.createElement('b');
+      name.textContent = zone.label;
+      text.appendChild(name);
+      text.appendChild(document.createTextNode(
+        ' · ' + zone.radiusMeters + ' m · ' + Number(zone.lat).toFixed(4) + ', ' + Number(zone.lng).toFixed(4)
+      ));
+      li.appendChild(text);
+      var remove = el('button', 'mini danger', 'ELIMINA');
+      remove.type = 'button';
+      remove.setAttribute('data-zone-delete', zone.id);
+      remove.setAttribute('data-zone-label', zone.label);
+      li.appendChild(remove);
+      wrap.appendChild(li);
+    });
   }
 
   function renderConfigOperators(operators) {
@@ -2496,7 +3095,9 @@
   function switchTab(name) {
     state.section = name;
     document.querySelectorAll('.tab').forEach(function (tab) {
-      tab.classList.toggle('active', tab.getAttribute('data-tab') === name);
+      var active = tab.getAttribute('data-tab') === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     document.querySelectorAll('.tab-panel').forEach(function (panel) {
       panel.hidden = panel.id !== 'tab-' + name;
@@ -2509,6 +3110,9 @@
       requestAnimationFrame(drawMap);
     } else if (name === 'contacts') {
       renderContacts();
+    } else if (name === 'reports') {
+      renderReports();
+      refreshOverview(true).catch(function () {});
     } else if (name === 'config') {
       refreshOverview(true).catch(function () {});
       renderConfig();
@@ -2574,6 +3178,9 @@
   function openCreateIncident() {
     $('incidentForm').reset();
     $('incidentError').textContent = '';
+    document.querySelectorAll('#incidentTemplates button').forEach(function (button) {
+      button.classList.remove('selected');
+    });
     $('incidentPriority').value = 'P2';
     $('incidentCategory').value = 'other';
     $('createModal').hidden = false;
@@ -2842,6 +3449,90 @@
       endPtt();
     } else if (state.audio.starting) {
       state.audio.starting = false;
+    }
+  });
+
+  $('incidentTemplates').addEventListener('click', function (event) {
+    var button = event.target.closest('[data-template]');
+    if (!button) {
+      return;
+    }
+    var template = TEMPLATES[button.getAttribute('data-template')];
+    if (!template) {
+      return;
+    }
+    $('incidentTitle').value = template.title;
+    $('incidentCategory').value = template.category;
+    $('incidentPriority').value = template.priority;
+    $('incidentSummary').value = template.summary;
+    document.querySelectorAll('#incidentTemplates button').forEach(function (candidate) {
+      candidate.classList.toggle('selected', candidate === button);
+    });
+    $('incidentTitle').focus();
+  });
+
+  $('auditFilters').addEventListener('click', function (event) {
+    var button = event.target.closest('[data-audit-filter]');
+    if (!button) {
+      return;
+    }
+    state.auditFilter = button.getAttribute('data-audit-filter') || 'all';
+    document.querySelectorAll('[data-audit-filter]').forEach(function (candidate) {
+      candidate.classList.toggle('selected', candidate === button);
+    });
+    renderAudit();
+  });
+
+  $('exportAudit').addEventListener('click', exportAuditCsv);
+  $('exportIncidents').addEventListener('click', exportIncidentsCsv);
+
+  $('zoneForm').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var label = $('zoneLabel').value.trim();
+    var radius = Number($('zoneRadius').value);
+    var lat = Number($('zoneLat').value.trim().replace(',', '.'));
+    var lng = Number($('zoneLng').value.trim().replace(',', '.'));
+    if (!label || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius) ||
+      lat < -90 || lat > 90 || lng < -180 || lng > 180 || radius < 50 || radius > 10000) {
+      toast('Controlla nome, coordinate e raggio (50-10000 m).', 'warn');
+      return;
+    }
+    try {
+      var data = await api('/zones', {
+        method: 'POST',
+        body: JSON.stringify({ label: label, lat: lat, lng: lng, radiusMeters: radius })
+      });
+      state.zones = data.zones || state.zones;
+      $('zoneForm').reset();
+      $('zoneRadius').value = '300';
+      renderConfigZones();
+      toast('Zona di allerta aggiunta.');
+    } catch (error) {
+      toast(humanError(error.message), 'error');
+    }
+  });
+
+  $('configZones').addEventListener('click', async function (event) {
+    var button = event.target.closest('[data-zone-delete]');
+    if (!button) {
+      return;
+    }
+    var label = button.getAttribute('data-zone-label') || 'questa zona';
+    if (!window.confirm('Eliminare la zona "' + label + '"?')) {
+      return;
+    }
+    try {
+      var data = await api('/zones/' + encodeURIComponent(button.getAttribute('data-zone-delete')), {
+        method: 'DELETE'
+      });
+      state.zones = data.zones || [];
+      renderConfigZones();
+      if (state.section === 'ops') {
+        drawMap();
+      }
+      toast('Zona eliminata.');
+    } catch (error) {
+      toast(humanError(error.message), 'error');
     }
   });
 

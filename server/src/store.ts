@@ -9,6 +9,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type {
+  AlertZone,
+  AuditEvent,
   Channel,
   Device,
   DeviceRole,
@@ -19,6 +21,7 @@ import type {
   DirectMessage,
   Incident,
   IncidentCategory,
+  IncidentDisposition,
   IncidentPriority,
   IncidentStatus,
   ServerMeta,
@@ -33,6 +36,8 @@ const MAX_DIRECT_MESSAGES = 2000;
 const MAX_INCIDENTS = 300;
 const MAX_INCIDENT_NOTES = 200;
 const MAX_SOS_EVENTS = 200;
+const MAX_AUDIT_EVENTS = 600;
+const MAX_ZONES = 100;
 
 /** Postazione web della centrale: un dispositivo reale del relay. */
 export const CONSOLE_OPERATOR_ID = 'console-operator';
@@ -175,6 +180,8 @@ export class JsonStore {
         incidents: parsed.incidents ?? [],
         sos: parsed.sos ?? [],
         pairing: parsed.pairing ?? [],
+        audit: parsed.audit ?? [],
+        zones: parsed.zones ?? [],
       };
     } else {
       const createdAt = nowIso();
@@ -196,6 +203,8 @@ export class JsonStore {
         incidents: [],
         sos: [],
         pairing: [],
+        audit: [],
+        zones: [],
       };
       writeAtomic(stateFile, `${JSON.stringify(state, null, 2)}\n`);
     }
@@ -763,6 +772,7 @@ export class JsonStore {
       lat?: number;
       lng?: number;
       locationLabel?: string;
+      disposition?: IncidentDisposition | null;
     },
   ): Incident | undefined {
     const incident = this.findIncident(id);
@@ -776,7 +786,23 @@ export class JsonStore {
       incident.priority = patch.priority;
     }
     if (patch.status !== undefined) {
+      if (patch.status === 'closed' && incident.status !== 'closed') {
+        incident.closedAt = nowIso();
+      } else if (patch.status !== 'closed') {
+        delete incident.closedAt;
+        delete incident.disposition;
+      }
       incident.status = patch.status;
+      if (patch.status === 'onscene' && !incident.firstOnSceneAt) {
+        incident.firstOnSceneAt = nowIso();
+      }
+    }
+    if (patch.disposition !== undefined) {
+      if (patch.disposition === null) {
+        delete incident.disposition;
+      } else {
+        incident.disposition = patch.disposition;
+      }
     }
     if (patch.summary !== undefined) {
       const summary = patch.summary.trim();
@@ -816,6 +842,9 @@ export class JsonStore {
         }),
       ),
     ];
+    if (incident.assignedDeviceIds.length > 0 && !incident.firstAssignedAt) {
+      incident.firstAssignedAt = nowIso();
+    }
     if (incident.status === 'new' && incident.assignedDeviceIds.length > 0) {
       incident.status = 'assigned';
     } else if (
@@ -851,6 +880,64 @@ export class JsonStore {
     incident.updatedAt = nowIso();
     this.persist();
     return incident;
+  }
+
+  addAuditEvent(input: Omit<AuditEvent, 'id' | 'at'>): AuditEvent {
+    const event: AuditEvent = {
+      id: randomUUID(),
+      at: nowIso(),
+      ...input,
+    };
+    this.state.audit.unshift(event);
+    if (this.state.audit.length > MAX_AUDIT_EVENTS) {
+      this.state.audit = this.state.audit.slice(0, MAX_AUDIT_EVENTS);
+    }
+    this.persist();
+    return event;
+  }
+
+  listAuditEvents(limit = 200): AuditEvent[] {
+    return this.state.audit.slice(0, Math.max(1, limit));
+  }
+
+  addZone(input: {
+    label: string;
+    lat: number;
+    lng: number;
+    radiusMeters: number;
+    createdBy: string;
+  }): AlertZone {
+    const zone: AlertZone = {
+      id: `zone_${randomBytes(4).toString('hex')}`,
+      label: input.label.trim().slice(0, 60),
+      lat: input.lat,
+      lng: input.lng,
+      radiusMeters: Math.round(input.radiusMeters),
+      createdAt: nowIso(),
+      createdBy: input.createdBy,
+    };
+    this.state.zones.unshift(zone);
+    this.state.zones = this.state.zones.slice(0, MAX_ZONES);
+    this.persist();
+    return zone;
+  }
+
+  listZones(): AlertZone[] {
+    return this.state.zones;
+  }
+
+  findZone(id: string): AlertZone | undefined {
+    return this.state.zones.find((zone) => zone.id === id);
+  }
+
+  deleteZone(id: string): boolean {
+    const before = this.state.zones.length;
+    this.state.zones = this.state.zones.filter((zone) => zone.id !== id);
+    if (this.state.zones.length === before) {
+      return false;
+    }
+    this.persist();
+    return true;
   }
 
   addSos(input: {

@@ -415,7 +415,7 @@ class RadioController extends ChangeNotifier {
       ),
       server: const ServerEndpoint(
         name: 'FIELD DEMO',
-        version: '1.6.0',
+        version: '1.7.0',
         baseUrl: 'https://relay.demo',
       ),
     );

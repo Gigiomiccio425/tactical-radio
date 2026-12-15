@@ -38,6 +38,13 @@ const channelSchema = z.object({
   frequency: z.string().trim().min(3).max(24),
 });
 
+const zoneSchema = z.object({
+  label: z.string().trim().min(1).max(60),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  radiusMeters: z.number().min(50).max(10000),
+});
+
 async function pairingPayload(
   req: Request,
   store: JsonStore,
@@ -170,6 +177,8 @@ export function createAdminRouter(
       onlineCount: operators.filter((operator) => operator.online).length,
       activeSos: store.activeSos(),
       incidents: store.listIncidents().slice(0, 120),
+      audit: store.listAuditEvents(200),
+      zones: store.listZones(),
       members: hub.memberViews(),
       consoleDeviceId: CONSOLE_DEVICE_ID,
     });
@@ -396,6 +405,32 @@ export function createAdminRouter(
       }
       throw error;
     }
+  });
+
+  router.post('/zones', (req, res) => {
+    const parsed = zoneSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const zone = store.addZone({ ...parsed.data, createdBy: 'CENTRALE' });
+    hub.notifyZonesChanged();
+    res.status(201).json({ zone, zones: store.listZones() });
+  });
+
+  router.delete('/zones/:id', (req, res) => {
+    const zoneId = req.params.id;
+    if (!zoneId) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    if (!store.deleteZone(zoneId)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    hub.forgetZone(zoneId);
+    hub.notifyZonesChanged();
+    res.json({ ok: true, zones: store.listZones() });
   });
 
   router.post('/sos/:id/resolve', (req, res) => {
