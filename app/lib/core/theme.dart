@@ -5,41 +5,41 @@ import 'package:material_ui/material_ui.dart';
 /// azioni. I nomi storici restano disponibili perché tutte le schermate li
 /// usano già; cambiano solo i valori.
 class TacColors {
-  static const bg = Color(0xFFF6F2E8);
-  static const bgDeep = Color(0xFFEDE9DC);
-  static const surface = Color(0xFFFFFFFF);
-  static const surface2 = Color(0xFFFBF8F1);
-  static const line = Color(0xFFE6E1D4);
-  static const lineHot = Color(0xFFCFC8B6);
-  static const primary = Color(0xFF1E6B54);
+  static const bg = Color(0xFF0B0F0C);
+  static const bgDeep = Color(0xFF060907);
+  static const surface = Color(0xFF131A15);
+  static const surface2 = Color(0xFF1A231D);
+  static const line = Color(0xFF26332C);
+  static const lineHot = Color(0xFF3C4B42);
+  static const primary = Color(0xFF8BFFC0);
   static const primaryDim = Color(0xFF4F8F6C);
-  static const amber = Color(0xFFD98A1F);
-  static const red = Color(0xFFD5482F);
-  static const blue = Color(0xFF357A8A);
-  static const text = Color(0xFF17211C);
-  static const muted = Color(0xFF6C7A71);
-  static const dim = Color(0xFF94A097);
-  static const black = Color(0xFF101713);
+  static const amber = Color(0xFFFFB25C);
+  static const red = Color(0xFFFFB4AB);
+  static const blue = Color(0xFF9BD4FF);
+  static const text = Color(0xFFE3EDE6);
+  static const muted = Color(0xFFA7BBB0);
+  static const dim = Color(0xFF6E8377);
+  static const black = Color(0xFF04130B);
   static const action = Color(0xFFE4663A);
   static const onAction = Color(0xFFFFFFFF);
-  static const steel = Color(0xFF6C7A71);
-  static const backplate = Color(0xFFF6F2E8);
+  static const steel = Color(0xFF9FB2A6);
+  static const backplate = Color(0xFF060907);
 
-  static const onPrimary = Color(0xFFFFFFFF);
-  static const primaryContainer = Color(0xFFDCEDE3);
-  static const onPrimaryContainer = Color(0xFF103A2E);
-  static const onSecondary = Color(0xFFFFFFFF);
-  static const secondaryContainer = Color(0xFFFBE7DE);
-  static const onSecondaryContainer = Color(0xFF6B2A16);
-  static const errorContainer = Color(0xFFFAE0DB);
-  static const onErrorContainer = Color(0xFF5B1B10);
-  static const outline = Color(0xFFCFC8B6);
-  static const outlineVariant = Color(0xFFE6E1D4);
-  static const surfaceContainerLowest = Color(0xFFFFFFFF);
-  static const surfaceContainerLow = Color(0xFFFFFFFF);
-  static const surfaceContainer = Color(0xFFFFFFFF);
-  static const surfaceContainerHigh = Color(0xFFFBF8F1);
-  static const surfaceContainerHighest = Color(0xFFF0EBDF);
+  static const onPrimary = Color(0xFF00391D);
+  static const primaryContainer = Color(0xFF005232);
+  static const onPrimaryContainer = Color(0xFFA6FFC6);
+  static const onSecondary = Color(0xFF472A00);
+  static const secondaryContainer = Color(0xFF5E3C00);
+  static const onSecondaryContainer = Color(0xFFFFDDB6);
+  static const errorContainer = Color(0xFF93000A);
+  static const onErrorContainer = Color(0xFFFFDAD6);
+  static const outline = Color(0xFF3C4B42);
+  static const outlineVariant = Color(0xFF26332C);
+  static const surfaceContainerLowest = Color(0xFF060907);
+  static const surfaceContainerLow = Color(0xFF0F1511);
+  static const surfaceContainer = Color(0xFF131A15);
+  static const surfaceContainerHigh = Color(0xFF1A231D);
+  static const surfaceContainerHighest = Color(0xFF222D26);
 }
 
 class TacType {
@@ -108,7 +108,7 @@ class TacType {
 
 class TacTheme {
   static ThemeData field() {
-    const scheme = ColorScheme.light(
+    const scheme = ColorScheme.dark(
       primary: TacColors.primary,
       onPrimary: TacColors.onPrimary,
       primaryContainer: TacColors.primaryContainer,
@@ -138,12 +138,12 @@ class TacTheme {
       inverseSurface: TacColors.text,
       onInverseSurface: TacColors.bg,
       inversePrimary: Color(0xFF8FD3B4),
-      shadow: Color(0x1A17211C),
-      scrim: Color(0x9917211C),
+      shadow: Colors.black,
+      scrim: Color(0x99000000),
     );
 
     final base = ThemeData(
-      brightness: Brightness.light,
+      brightness: Brightness.dark,
       useMaterial3: true,
       colorScheme: scheme,
       fontFamily: 'Roboto',
@@ -189,7 +189,7 @@ class TacTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        systemOverlayStyle: SystemUiOverlayStyle.dark,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         titleTextStyle: TextStyle(
           fontFamily: 'Roboto',
           fontSize: 21,
@@ -226,7 +226,7 @@ class TacTheme {
         activeTrackColor: TacColors.primary,
         inactiveTrackColor: TacColors.surfaceContainerHighest,
         thumbColor: TacColors.primary,
-        overlayColor: Color(0x1A1E6B54),
+        overlayColor: Color(0x1F8BFFC0),
         trackHeight: 4,
         thumbShape: RoundSliderThumbShape(enabledThumbRadius: 10),
         overlayShape: RoundSliderOverlayShape(overlayRadius: 20),

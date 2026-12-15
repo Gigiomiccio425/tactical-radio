@@ -7,13 +7,13 @@ import '../state/radio_controller.dart';
 import '../widgets/assigned_incident_banner.dart';
 import '../widgets/notice_banner.dart';
 import '../widgets/sos_banner.dart';
+import 'channels_screen.dart';
 import 'chat_screen.dart';
-import 'control_center_screen.dart';
-import 'dispatch_screen.dart';
-import 'operators_screen.dart';
-import 'tools_screen.dart';
+import 'map_screen.dart';
+import 'radio_screen.dart';
+import 'team_screen.dart';
 
-enum _TabKind { dispatch, center, operators, chat, tools }
+enum _TabKind { radio, channels, map, team, chat }
 
 class _TabSpec {
   const _TabSpec({
@@ -31,7 +31,6 @@ class _TabSpec {
   final Widget screen;
 }
 
-/// Shell FIELD: quattro schede per le unità, cinque per la centrale.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -54,55 +53,48 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final controller = context.watch<RadioController>();
     final pending = controller.takePendingTab();
-    final canDispatch = controller.canDispatch;
     final tabs = <_TabSpec>[
-      if (canDispatch)
-        const _TabSpec(
-          kind: _TabKind.dispatch,
-          icon: Icons.support_agent_outlined,
-          activeIcon: Icons.support_agent_rounded,
-          label: 'Dispatch',
-          screen: DispatchScreen(),
-        ),
       _TabSpec(
-        kind: _TabKind.center,
-        icon: Icons.map_outlined,
-        activeIcon: Icons.map_rounded,
-        label: 'Centro',
-        screen: ControlCenterScreen(
-          onOpenChat: () => _select(canDispatch ? 3 : 2),
-          onOpenOperators: () => _select(canDispatch ? 2 : 1),
-          onOpenTools: () => _select(canDispatch ? 4 : 3),
+        kind: _TabKind.radio,
+        icon: Icons.radio_outlined,
+        activeIcon: Icons.radio_rounded,
+        label: 'Radio',
+        screen: RadioScreen(
+          onOpenChat: () => _select(4),
+          onOpenChannels: () => _select(1),
+          onOpenMap: () => _select(2),
         ),
       ),
       const _TabSpec(
-        kind: _TabKind.operators,
+        kind: _TabKind.channels,
+        icon: Icons.tune_outlined,
+        activeIcon: Icons.tune_rounded,
+        label: 'Canali',
+        screen: ChannelsScreen(),
+      ),
+      _TabSpec(
+        kind: _TabKind.map,
+        icon: Icons.map_outlined,
+        activeIcon: Icons.map_rounded,
+        label: 'Mappa',
+        screen: MapScreen(onOpenChat: () => _select(4)),
+      ),
+      _TabSpec(
+        kind: _TabKind.team,
         icon: Icons.groups_outlined,
         activeIcon: Icons.groups_rounded,
-        label: 'Operatori',
-        screen: OperatorsScreen(),
+        label: 'Squadra',
+        screen: TeamScreen(onOpenChat: () => _select(4)),
       ),
       _TabSpec(
         kind: _TabKind.chat,
         icon: Icons.forum_outlined,
         activeIcon: Icons.forum_rounded,
         label: 'Chat',
-        screen: ChatScreen(
-          onOpenMap: () => _select(canDispatch ? 1 : 0),
-        ),
-      ),
-      _TabSpec(
-        kind: _TabKind.tools,
-        icon: Icons.grid_view_outlined,
-        activeIcon: Icons.grid_view_rounded,
-        label: 'Strumenti',
-        screen: ToolsScreen(
-          onOpenChat: () => _select(canDispatch ? 3 : 2),
-          onOpenMap: () => _select(canDispatch ? 1 : 0),
-          onOpenOperators: () => _select(canDispatch ? 2 : 1),
-        ),
+        screen: ChatScreen(onOpenMap: () => _select(2)),
       ),
     ];
+
     final index = _index < 0
         ? 0
         : (_index >= tabs.length ? tabs.length - 1 : _index);
@@ -116,11 +108,11 @@ class _HomeShellState extends State<HomeShell> {
 
     if (pending != null) {
       final kind = switch (pending) {
-        1 => _TabKind.tools,
-        2 => _TabKind.center,
-        3 => _TabKind.operators,
+        1 => _TabKind.radio,
+        2 => _TabKind.map,
+        3 => _TabKind.team,
         4 => _TabKind.chat,
-        _ => _TabKind.center,
+        _ => _TabKind.radio,
       };
       final mapped = tabs.indexWhere((tab) => tab.kind == kind);
       if (mapped >= 0 && mapped != index) {
@@ -157,7 +149,6 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
-
 }
 
 class _FieldNav extends StatelessWidget {
@@ -177,13 +168,6 @@ class _FieldNav extends StatelessWidget {
       decoration: const BoxDecoration(
         color: TacColors.surface,
         border: Border(top: BorderSide(color: TacColors.line)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x0F17211C),
-            blurRadius: 18,
-            offset: Offset(0, -6),
-          ),
-        ],
       ),
       child: SafeArea(
         top: false,
@@ -226,6 +210,7 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       child: Column(
@@ -236,13 +221,13 @@ class _NavItem extends StatelessWidget {
             width: active ? 42 : 34,
             height: 27,
             decoration: BoxDecoration(
-              color: active ? TacColors.secondaryContainer : Colors.transparent,
+              color: active ? scheme.primaryContainer : Colors.transparent,
               borderRadius: BorderRadius.circular(999),
             ),
             child: Icon(
               active ? activeIcon : icon,
               size: 20,
-              color: active ? TacColors.action : TacColors.dim,
+              color: active ? scheme.primary : TacColors.dim,
             ),
           ),
           const SizedBox(height: 2),

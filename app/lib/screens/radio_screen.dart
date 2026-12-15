@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -396,52 +397,119 @@ class _Console extends StatelessWidget {
                   color: scheme.primary,
                 ),
               ),
-              FilledButton.tonal(
-                onPressed: channels.isEmpty
-                    ? null
-                    : () => showChannelPicker(context, controller),
-                style: FilledButton.styleFrom(
-                  fixedSize: const Size(132, 132),
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
-                  backgroundColor: scheme.primaryContainer,
-                  foregroundColor: scheme.onPrimaryContainer,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      index < 0 ? '--' : (index + 1).toString().padLeft(2, '0'),
-                      style: const TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 36,
-                        fontWeight: FontWeight.w400,
-                        color: TacColors.onPrimaryContainer,
-                        height: 1.05,
+              Builder(
+                builder: (context) {
+                  final latched =
+                      controller.pttToggleMode || !controller.pttHold;
+                  final transmitting = controller.isTransmitting;
+                  final pressed = controller.pttPressed;
+                  final busy = controller.isBusy;
+                  final enabled = controller.isConnected && active != null;
+                  Widget button = SizedBox(
+                    width: 132,
+                    height: 132,
+                    child: FilledButton(
+                      onPressed: enabled
+                          ? (latched
+                              ? () {
+                                  HapticFeedback.mediumImpact();
+                                  if (transmitting || pressed) {
+                                    controller.endPtt();
+                                  } else {
+                                    controller.beginPtt(
+                                      priority: priority && controller.canDispatch,
+                                    );
+                                  }
+                                }
+                              : null)
+                          : null,
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        shape: const CircleBorder(),
+                        backgroundColor: transmitting
+                            ? scheme.secondary
+                            : scheme.secondaryContainer,
+                        foregroundColor: transmitting
+                            ? scheme.onSecondary
+                            : scheme.onSecondaryContainer,
+                        disabledBackgroundColor: scheme.surfaceContainerHighest,
+                        disabledForegroundColor: scheme.outline,
+                        elevation: transmitting ? 6 : 2,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            index < 0 ? '--' : (index + 1).toString().padLeft(2, '0'),
+                            style: TextStyle(
+                              fontFamily: 'Roboto',
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              color: transmitting
+                                  ? scheme.onSecondary
+                                  : scheme.onSecondaryContainer,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Icon(
+                            transmitting
+                                ? Icons.wifi_tethering_rounded
+                                : Icons.mic_rounded,
+                            size: 28,
+                            color: transmitting
+                                ? scheme.onSecondary
+                                : scheme.onSecondaryContainer,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            transmitting ? 'ON AIR' : 'PTT',
+                            style: TextStyle(
+                              fontFamily: 'Roboto',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                              color: transmitting
+                                  ? scheme.onSecondary
+                                  : scheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Text(
-                      'CANALE',
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 1,
-                        color: TacColors.onPrimaryContainer,
-                      ),
-                    ),
-                  ],
-                ),
+                  );
+                  if (!latched) {
+                    button = Listener(
+                      onPointerDown: enabled
+                          ? (_) {
+                              HapticFeedback.mediumImpact();
+                              controller.beginPtt(
+                                priority: priority && controller.canDispatch,
+                              );
+                            }
+                          : null,
+                      onPointerUp: enabled ? (_) => controller.endPtt() : null,
+                      onPointerCancel: enabled ? (_) => controller.endPtt() : null,
+                      child: button,
+                    );
+                  }
+                  return button;
+                },
               ),
             ],
           ),
         ),
         Center(
-          child: Text(
-            index < 0
-                ? 'Nessun canale attivo'
-                : 'Canale ${index + 1} di ${channels.length} · ${active?.name ?? ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+          child: TextButton(
+            onPressed: channels.isEmpty
+                ? null
+                : () => showChannelPicker(context, controller),
+            child: Text(
+              index < 0
+                  ? 'Nessun canale attivo · tocca per scegliere'
+                  : 'Canale ${index + 1} di ${channels.length} · ${active?.name ?? ''} · cambia',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
         ),
         const SizedBox(height: 4),
@@ -572,18 +640,13 @@ class _Console extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                PttButton(
-                  enabled: controller.isConnected && active != null,
-                  transmitting: controller.isTransmitting,
-                  pressed: controller.pttPressed,
-                  busy: controller.isBusy,
-                  talker: controller.talkerCallsign,
-                  priority: priority && controller.canDispatch,
-                  latched: controller.pttToggleMode || !controller.pttHold,
-                  onPressStart: () => controller.beginPtt(
-                    priority: priority && controller.canDispatch,
-                  ),
-                  onPressEnd: controller.endPtt,
+                Icon(
+                  controller.isTransmitting
+                      ? Icons.wifi_tethering_rounded
+                      : Icons.mic_none_rounded,
+                  color: controller.isTransmitting
+                      ? scheme.secondary
+                      : scheme.onSurfaceVariant,
                 ),
               ],
             ),
